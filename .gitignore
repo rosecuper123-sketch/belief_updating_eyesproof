@@ -1,0 +1,10 @@
+# This collaboration package intentionally contains documentation only.
+*.edf
+*.EDF
+*.mat
+*.rds
+*.RDS
+*.zip
+*.xlsx
+__pycache__/
+.DS_Store
