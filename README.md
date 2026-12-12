@@ -1,0 +1,2 @@
+# belief_updating_eyesproof
+先验更新机制项目的眼动部分实验和分析代码
