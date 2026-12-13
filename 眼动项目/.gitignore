@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.venv/
+Rlib/
+.Rhistory
+.RData
+*.edf
+*.EDF
+*.rds
+*.RDS
+*.mat
+data_behav/
+data_eye/
+data_valid/
+derivatives/
+fits/
