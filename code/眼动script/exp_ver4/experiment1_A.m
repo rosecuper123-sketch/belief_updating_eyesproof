@@ -1,0 +1,772 @@
+clear;
+clc;
+sca;
+
+% 初始化
+Screen('Preference'   ...
+    , 'SkipSyncTests', 1);  % 【警告】正式去实验室上机采集数据前，必须将此处的 1 改为 0，否则刺激呈现时间将不准确！！
+Screen('Preference', 'TextEncodingLocale', 'UTF-8');
+test = 1;
+try
+
+    % 设置初始参数
+    textColor = [0 0 0];%黑色
+    textSize= 45;
+    prob1 = 70 ; 
+    prob2 = 30 ; 
+    prob3 = 60 ; 
+    text1 = sprintf('%d%%', prob1); 
+
+    text2 = sprintf('%d%%', prob2);
+    text3 = sprintf('%d%%', prob3);   
+
+    % 眼动模式开关（设为0时连接真实EyeLink，设为1时本地调试）
+    dummymode = 1;
+
+    round1 = 40 ;%正式实验中60次：对手1的有反馈轮次，测试时一定要 20 的倍数
+    round2 = 40  ;%正式实验中120次：
+
+
+
+    % 获取被试信息
+    prompt = {'Subject Number','Gender[1 = m, 2 = f]','Age','Handeness[1 = left, 2 = right]'};
+    title = 'Exp infor'; % The title of the dialog box
+    definput = {'','','',''}; % Default input value(s)
+    % Using inputdlg() to obtain information and save it to cell array
+    data = inputdlg(prompt,title,[1, 50],definput)';
+
+    % ======== 输入校验：被试编号为空则终止 ========
+    if isempty(data{1}) || ~isfinite(str2double(data{1}))
+        uiwait(errordlg('错误：被试编号不能为空，程序已终止'));
+        sca;
+        error('被试编号为空，程序终止');
+    end
+    % ===============================================
+
+% ==========================================
+    % 统一读取带数字编号的眼动线框老虎机图片
+    % ==========================================
+    % 使用元胞数组精准定义你要求的文件名
+    imageFiles = {'1.3.png', '2.3.png', '3.3.png', '4.3.png', '5.3.png','6.3.png'};
+     
+    imgRGBA_0 = cell(6, 1);
+    for k = 1:6
+        % 直接读取 PNG 图片及自带的 Alpha 透明通道
+        [imgRGB, ~, alpha] = imread(imageFiles{k});
+        
+        if isempty(alpha)
+            % 如果图片不幸没有 Alpha 通道，默认全不透明
+            alpha = uint8(ones(size(imgRGB, 1), size(imgRGB, 2)) * 255);
+        end
+        % 组合为带有透明度的 RGBA 矩阵，供后续子函数直接使用
+        imgRGBA_0{k} = cat(3, imgRGB, alpha);
+    end
+
+    % 创建PTB窗口（中性灰背景，恒定亮度）
+    [window, Rect] = PsychImaging('OpenWindow', 0, [128 128 128]); % 灰色背景
+    KbName('UnifyKeyNames'); % 使键盘名称统一跨不同操作系统
+    Screen('TextFont', window, 'Simsun');
+    
+    % ======== EyeLink 初始化（解决校准闪退） ========
+    el = EyelinkInitDefaults(window);
+    el.backgroundcolour         = [0 0 0];
+    el.foregroundcolour         = [0 0 0];
+    el.msgfontcolour            = [255 255 255];
+    el.imgtitlecolour           = [255 255 255];
+    el.calibrationtargetcolour  = [255 255 255];
+    el.targetbeep               = 0;
+    el.calibrationtargetsize    = 1;
+    el.calibrationtargetwidth   = 0.5;
+    el.cal_target_beep                = [600  0.5  0.05];
+    el.drift_correction_target_beep   = [600  0.5  0.05];
+    el.calibration_failed_beep        = [400  0.5  0.25];
+    el.calibration_success_beep       = [800  0.5  0.25];
+    el.drift_correction_failed_beep   = [400  0.5  0.25];
+    el.drift_correction_success_beep  = [800  0.5  0.25];
+    EyelinkUpdateDefaults(el);
+    
+    if EyelinkInit(dummymode, 1) ~= 0
+        % ====== 瞳孔数据流完整性配置 ======
+        Eyelink('Command', 'sample_rate = 1000');
+        Eyelink('Command', 'file_event_filter = LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT');
+        Eyelink('Command', 'file_sample_data  = LEFT,RIGHT,GAZE,HREF,AREA,GAZERES,STATUS,INPUT');
+        Eyelink('Command', 'link_event_filter = LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT');
+        Eyelink('Command', 'link_sample_data  = LEFT,RIGHT,GAZE,GAZERES,AREA,STATUS,INPUT');
+        Eyelink('Command', 'recording_parse_type = GAZE');
+        Eyelink('Command', 'heuristic_filter = 1');
+        
+        edfFile = sprintf('S%02d.edf', str2double(data{1}));
+        Eyelink('Openfile', edfFile);
+    else
+        sca;
+        error('Eyelink Init failed');
+    end
+    % ================================
+    
+    HideCursor;
+
+    [screenX, screenY] = Screen('WindowSize', window);
+    [xcenter, ycenter] = WindowCenter(window);
+
+    textSize = 45;     % 1080p 优化
+    
+    fixeyelength = round(screenY * 0.12);    % 中央注视区直径（~12%屏高 ≈ 2.6°视角，放宽以兼容校准偏差）
+    fixation_duration_threshold = 0.5;
+    
+    P_key = KbName('P');
+    xStart = screenX * 0.2;
+    xEnd = screenX * 0.8;
+    yPosition = screenY * 0.5;
+
+    confirmButtonX = 4 * Rect(3) / 5;
+    confirmButtonY = Rect(4) / 3;
+    confirmButtonWidth = 300;
+    confirmButtonHeight = 150;
+    buttonWidth = 300;
+    buttonHeight = 150;
+    Screen('TextSize', window, textSize);
+
+    HideCursor;
+    Screen('FillRect', window, [128 128 128]);
+    DrawFormattedText(window, double('欢迎参与本次抽奖投注游戏！'), 'center', Rect(4) * 0.25, textColor);
+    DrawFormattedText(window, double('你将扮演一位抽奖机玩家进行多轮游戏'), 'center', Rect(4) * 0.35, textColor);
+    DrawFormattedText(window, double('你的目的是利用有限的抽奖机互动机会获取尽可能多的代币'), 'center', Rect(4) * 0.45, textColor);
+    DrawFormattedText(window, double('你需要在每轮游戏前选择一个未知概率的抽奖机，并根据指导进行投注与抽奖'), 'center', Rect(4) * 0.55, textColor);
+    DrawFormattedText(window, double('按空格键进入游戏'), 'center', Rect(4) * 0.75, textColor);
+    Screen('Flip', window);
+    WaitSecs(0.3);
+    while true
+        [keyIsDown, ~, keyCode] = KbCheck;
+        if keyIsDown
+            if keyCode(KbName('Space'))
+                break;
+            elseif keyCode(KbName('ESCAPE'))
+                sca;
+                return;
+            elseif keyCode(P_key)
+                EyelinkDoTrackerSetup(el);
+                KbWait;
+            end
+        end
+        WaitSecs(0.01);
+    end
+
+    [namesleft,selectedButton1] = choosename(window, Rect, textSize, textColor, prob1,1,0,imgRGBA_0, el, P_key);
+    
+    %% 前测
+    positions = [0.25 0.5 0.75];
+    labels = {'25%', '50%', '75%'};
+    isRunning = true;
+    isEstimatingRange = false;
+    click1 = false;
+    click2 = false;
+    selectedPoint1 = [];
+    selectedPoint2 = [];
+    point1 = [];
+    range1 = [];
+
+    while isRunning
+        drawAxis(window, xStart, xEnd, yPosition, positions, labels, textSize);
+
+        Screen('TextSize', window, textSize);
+        ShowCursor('Arrow',window);
+        if ~isEstimatingRange
+            DrawFormattedText(window, double('请估计该抽奖机的中奖概率'), 'center', yPosition - 300, [0 0 0]);
+        else
+            DrawFormattedText(window, double('请估计中奖概率的80%概率区间'), 'center', yPosition - 300, [0 0 0]);
+        end
+
+        if click1
+            drawSelectedPoint(window, selectedPoint1(1), selectedPoint1(2), xStart, xEnd, yPosition);
+        end
+        if click2
+            drawSelectedPoint(window, selectedPoint2(1), selectedPoint2(2), xStart, xEnd, yPosition);
+            drawArc(window, selectedPoint1(1), selectedPoint2(1), yPosition);
+
+            point1 = calcPercent(selectedPoint1(1), xStart, xEnd);
+            point2 = calcPercent(selectedPoint2(1), xStart, xEnd);
+            if point1 > point2
+                rangeStart = point2;
+                rangeEnd = min((2 * point1 - point2), 100);
+                estimation.range1 = [rangeStart, rangeEnd];
+                DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
+            elseif point1 < point2
+                rangeStart = max((2 * point1 - point2), 0);
+                rangeEnd = point2;
+                estimation.range1 = [rangeStart, rangeEnd];
+                DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
+            else
+                rangeStart = point1;
+                rangeEnd = point1;
+                estimation.range1 = [rangeStart, rangeEnd];
+                DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
+            end
+        end
+
+        [x, y, buttons] = GetMouse;
+        if buttons(1) && x >= xStart && x <= xEnd && y >= yPosition - 50 && y <= yPosition + 50
+            if ~isEstimatingRange
+                click1 = true;
+                selectedPoint1 = [x, y];
+                estimation.point1 = calcPercent(x, xStart, xEnd);
+            else
+                click2 = true;
+                selectedPoint2 = [x, y];
+            end
+        end
+
+        if buttons(1) && x >= confirmButtonX && x <= confirmButtonX + confirmButtonWidth && y >= confirmButtonY && y <= confirmButtonY + confirmButtonHeight
+            if ~isEstimatingRange && click1
+                isEstimatingRange = true;
+            elseif isEstimatingRange && click2
+                isRunning = false;
+            end
+        end
+
+        if click1
+            drawConfirmButton(window, confirmButtonX, confirmButtonY, confirmButtonWidth, confirmButtonHeight, textSize);
+        end
+        DrawFormattedText(window,double('你选择的抽奖机中奖概率为:'),  Rect(3) *0.1, Rect(4)*0.15, textColor);
+        Screen('TextStyle', window, 1);
+        Screen('TextSize', window, 55);
+        DrawFormattedText(window, double(text1),  Rect(3)*0.2, Rect(4)*0.2, textColor);
+        Screen('TextStyle', window, 0);
+        Screen('TextSize', window, textSize);
+        Screen('Flip', window);
+        WaitSecs(0.01);
+    end
+
+    %% 过渡
+    HideCursor;
+    Screen('TextStyle', window, 0);
+    Screen('TextSize', window, textSize);
+    Screen('FillRect', window, [128 128 128]);
+    DrawFormattedText(window, double('开始游戏前，请先认真查看游戏规则：') , 'center', Rect(4) * 0.3, textColor);
+    DrawFormattedText(window, double('若你选择投入一枚代币，且开奖结果为中奖，你投入的代币将翻倍返还'), 'center', Rect(4) * 0.35, textColor);
+    DrawFormattedText(window, double('若你选择投入一枚代币，且开奖结果为未中奖，你将消耗一枚代币'), 'center', Rect(4) * 0.4, textColor);
+    DrawFormattedText(window, double('若你在本次互动中不投币，你的代币总数不会发生改变'), 'center', Rect(4) * 0.45, textColor);
+    DrawFormattedText(window, double('你的游戏本金为100枚代币'), 'center', Rect(4) * 0.5, textColor);
+    DrawFormattedText(window, double('你需要尽可能获得更多代币'), 'center', Rect(4) * 0.55, textColor);
+    DrawFormattedText(window, double('按空格键开始游玩'), 'center', Rect(4) * 0.7, textColor);
+    Screen('Flip', window);
+
+    WaitSecs(0.3);
+    while true
+        [keyIsDown, ~, keyCode] = KbCheck;
+        if keyIsDown
+            if keyCode(KbName('Space'))
+                break;
+            elseif keyCode(KbName('ESCAPE'))
+                sca;
+                return;
+            elseif keyCode(P_key)
+                EyelinkDoTrackerSetup(el);
+                KbWait;
+            end
+        end
+        WaitSecs(0.01);
+    end
+
+    % ======== 第一轮眼动校准（第一组无反馈阶段开始前） ========
+    % 先清屏，避免残留旧画面干扰校准
+    Screen('FillRect', window, [128 128 128]);
+    Screen('Flip', window);
+    EyelinkDoTrackerSetup(el);
+    while KbCheck; end
+    KbWait;  % 等待实验员按键确认校准/验证完成
+    % ==========================================================
+
+    % ======== 第一轮录制开始 ========
+    Eyelink('StartRecording');
+    WaitSecs(0.1);
+    % ================================
+
+    %20次无反馈 
+    [nores1] = noresponse(window, Rect, prob1, selectedButton1, imgRGBA_0, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold);
+ 
+    %60次有反馈
+    [haveres1, totalScore1] = response(window, Rect, prob1, round1, prob1, selectedButton1, imgRGBA_0, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold);
+    
+    % ======== 第一轮录制停止 ========
+    Eyelink('StopRecording');
+    WaitSecs(0.1);
+    % ================================
+    
+    %% 后测
+    positions = [0.25 0.5 0.75];
+    labels = {'25%', '50%', '75%'};
+    isRunning = true;
+    isEstimatingRange = false;
+    click1 = false;
+    click2 = false;
+    selectedPoint1 = [];
+    selectedPoint2 = [];
+    point2 = [];
+    range2 = [];
+
+    while isRunning
+        drawAxis(window, xStart, xEnd, yPosition, positions, labels, textSize);
+        ShowCursor('Arrow',window);
+        Screen('TextSize', window, textSize);
+        if ~isEstimatingRange
+            DrawFormattedText(window, double('请再次估计该抽奖机的中奖概率'), 'center', yPosition - 300, [0 0 0]);
+        else
+            DrawFormattedText(window, double('请估计中奖概率的80%概率区间'), 'center', yPosition - 300, [0 0 0]);
+        end
+
+        if click1
+            drawSelectedPoint(window, selectedPoint1(1), selectedPoint1(2), xStart, xEnd, yPosition);
+        end
+        if click2
+            drawSelectedPoint(window, selectedPoint2(1), selectedPoint2(2), xStart, xEnd, yPosition);
+            drawArc(window, selectedPoint1(1), selectedPoint2(1), yPosition);
+
+            point1 = calcPercent(selectedPoint1(1), xStart, xEnd);
+            point2 = calcPercent(selectedPoint2(1), xStart, xEnd);
+            if point1 > point2
+                rangeStart = point2;
+                rangeEnd = min((2 * point1 - point2), 100);
+                estimation.range2 = [rangeStart, rangeEnd];
+                DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
+            elseif point1 < point2
+                rangeStart = max((2 * point1 - point2), 0);
+                rangeEnd = point2;
+                estimation.range2 = [rangeStart, rangeEnd];
+                DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
+            else
+                rangeStart = point1;
+                rangeEnd = point1;
+                estimation.range2 = [rangeStart, rangeEnd];
+                DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
+            end
+        end
+
+        [x, y, buttons] = GetMouse;
+        if buttons(1) && x >= xStart && x <= xEnd && y >= yPosition - 50 && y <= yPosition + 50
+            if ~isEstimatingRange
+                click1 = true;
+                selectedPoint1 = [x, y];
+                estimation.point2 = calcPercent(x, xStart, xEnd);
+            else
+                click2 = true;
+                selectedPoint2 = [x, y];
+            end
+        end
+
+        if buttons(1) && x >= confirmButtonX && x <= confirmButtonX + confirmButtonWidth && y >= confirmButtonY && y <= confirmButtonY + confirmButtonHeight
+            if ~isEstimatingRange && click1
+                isEstimatingRange = true;
+            elseif isEstimatingRange && click2
+                isRunning = false;
+            end
+        end
+
+        if click1
+            drawConfirmButton(window, confirmButtonX, confirmButtonY, confirmButtonWidth, confirmButtonHeight, textSize);
+        end
+        label_fontsize = 35;
+        label_x = Rect(3)*0.02;
+        label_y = 90;
+        Screen('TextSize', window, label_fontsize);
+        DrawFormattedText(window, double('你选择的抽奖机:'), label_x, label_y, textColor);
+        Screen('TextSize', window, textSize);
+        trial_wid = 150;
+        trial_hei = 179;                  % round(150 * 4620 / 3864) 预计算
+        trial_pos = [label_x, label_y + 46, label_x + trial_wid, label_y + 46 + trial_hei];
+        PicTexture = Screen('MakeTexture', window, imgRGBA_0{selectedButton1});
+        Screen('BlendFunction', window, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        Screen('DrawTexture', window, PicTexture, [], trial_pos);
+        Screen('Flip', window);
+        WaitSecs(0.01);
+    end
+    
+    HideCursor;
+
+    %% 第二次实验
+    Screen('FillRect', window, [128 128 128]);
+    DrawFormattedText(window, double('你已经完成1组游戏！') , 'center', Rect(4) * 0.35, textColor);
+    DrawFormattedText(window, double('接下来将更换抽奖机再次进行投注游戏'), 'center', Rect(4) * 0.4, textColor);
+    DrawFormattedText(window, double('你需要重新选择一台抽奖机，并根据指导完成游戏'), 'center', Rect(4) * 0.45, textColor);
+    DrawFormattedText(window, double('按空格键进入游戏'), 'center', Rect(4) * 0.55, textColor);
+    Screen('Flip', window);
+    WaitSecs(0.3);
+    while true
+        [keyIsDown, ~, keyCode] = KbCheck;
+        if keyIsDown
+            if keyCode(KbName('Space'))
+                break;
+            elseif keyCode(P_key)
+                EyelinkDoTrackerSetup(el);
+                KbWait;
+            end
+        end
+        WaitSecs(0.01);
+    end
+
+    [namesleft,selectedButton2] = choosename(window, Rect,textSize, textColor, prob2,2,selectedButton1,imgRGBA_0, el, P_key);
+
+    %% 前测（第二轮）
+    positions = [0.25 0.5 0.75];
+    labels = {'25%', '50%', '75%'};
+    isRunning = true;
+    isEstimatingRange = false;
+    click1 = false;
+    click2 = false;
+    selectedPoint1 = [];
+    selectedPoint2 = [];
+    point1 = [];
+    range1 = [];
+
+    while isRunning
+        drawAxis(window, xStart, xEnd, yPosition, positions, labels, textSize);
+        ShowCursor('Arrow',window);
+        Screen('TextSize', window, textSize);
+        if ~isEstimatingRange
+            DrawFormattedText(window, double('请估计该抽奖机中奖概率'), 'center', yPosition - 300, [0 0 0]);
+        else
+            DrawFormattedText(window, double('请估计中奖概率的80%概率区间'), 'center', yPosition - 300, [0 0 0]);
+        end
+
+        if click1
+            drawSelectedPoint(window, selectedPoint1(1), selectedPoint1(2), xStart, xEnd, yPosition);
+        end
+        if click2
+            drawSelectedPoint(window, selectedPoint2(1), selectedPoint2(2), xStart, xEnd, yPosition);
+            drawArc(window, selectedPoint1(1), selectedPoint2(1), yPosition);
+
+            point1 = calcPercent(selectedPoint1(1), xStart, xEnd);
+            point2 = calcPercent(selectedPoint2(1), xStart, xEnd);
+            if point1 > point2
+                rangeStart = point2;
+                rangeEnd = min((2 * point1 - point2), 100);
+                estimation.range3 = [rangeStart, rangeEnd];
+                DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
+            elseif point1 < point2
+                rangeStart = max((2 * point1 - point2), 0);
+                rangeEnd = point2;
+                estimation.range3 = [rangeStart, rangeEnd];
+                DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
+            else
+                rangeStart = point1;
+                rangeEnd = point1;
+                estimation.range3 = [rangeStart, rangeEnd];
+                DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
+            end
+        end
+
+        [x, y, buttons] = GetMouse;
+        if buttons(1) && x >= xStart && x <= xEnd && y >= yPosition - 50 && y <= yPosition + 50
+            if ~isEstimatingRange
+                click1 = true;
+                selectedPoint1 = [x, y];
+                estimation.point3 = calcPercent(x, xStart, xEnd);
+            else
+                click2 = true;
+                selectedPoint2 = [x, y];
+            end
+        end
+
+        if buttons(1) && x >= confirmButtonX && x <= confirmButtonX + confirmButtonWidth && y >= confirmButtonY && y <= confirmButtonY + confirmButtonHeight
+            if ~isEstimatingRange && click1
+                isEstimatingRange = true;
+            elseif isEstimatingRange && click2
+                isRunning = false;
+            end
+        end
+
+        if click1
+            drawConfirmButton(window, confirmButtonX, confirmButtonY, confirmButtonWidth, confirmButtonHeight, textSize);
+        end
+        DrawFormattedText(window,double('你选择的抽奖机中奖概率为:'),  Rect(3) *0.1, Rect(4)*0.15, textColor);
+        Screen('TextStyle', window, 1);
+        Screen('TextSize', window, 55);
+        DrawFormattedText(window, double(text2),  Rect(3)*0.2, Rect(4)*0.2, textColor);
+        Screen('TextStyle', window, 0);
+        Screen('TextSize', window, textSize);
+        Screen('Flip', window);
+        WaitSecs(0.01);
+    end
+
+    HideCursor;
+
+    %% 过渡（第二轮）
+    Screen('FillRect', window, [128 128 128]);
+    Screen('TextStyle', window, 0);
+    Screen('TextSize', window, textSize);
+    DrawFormattedText(window, double('游戏规则：') , 'center', Rect(4) * 0.3, textColor);
+    DrawFormattedText(window, double('若你选择投入一枚代币，且开奖结果为中奖，你投入的代币将翻倍返还'), 'center', Rect(4) * 0.35, textColor);
+    DrawFormattedText(window, double('若你选择投入一枚代币，且开奖结果为未中奖，你将消耗一枚代币'), 'center', Rect(4) * 0.4, textColor);
+    DrawFormattedText(window, double('若你在本次互动中不投币，你的代币总数不会发生改变'), 'center', Rect(4) * 0.45, textColor);
+    DrawFormattedText(window, double('你的游戏本金为100枚代币'), 'center', Rect(4) * 0.5, textColor);
+    DrawFormattedText(window, double('你需要尽可能获得更多代币'), 'center', Rect(4) * 0.55, textColor);
+    DrawFormattedText(window, double('按空格键进入下一步'), 'center', Rect(4) * 0.7, textColor);
+    Screen('Flip', window);
+
+    WaitSecs(0.3);
+    while true
+        [keyIsDown, ~, keyCode] = KbCheck;
+        if keyIsDown
+            if keyCode(KbName('Space'))
+                break;
+            elseif keyCode(KbName('ESCAPE'))
+                sca;
+                return;
+            elseif keyCode(P_key)
+                EyelinkDoTrackerSetup(el);
+                KbWait;
+            end
+        end
+        WaitSecs(0.01);
+    end
+
+    % ======== 第二轮眼动校准（第二组无反馈阶段开始前） ========
+    % 先清屏
+    Screen('FillRect', window, [128 128 128]);
+    Screen('Flip', window);
+    EyelinkDoTrackerSetup(el);
+    while KbCheck; end
+    KbWait;  % 等待实验员按键确认校准/验证完成
+    % ==========================================================
+
+    % ======== 第二轮录制开始 ========
+    Eyelink('StartRecording');
+    WaitSecs(0.1);
+    % ================================
+
+    %20次无反馈
+    [nores2] = noresponse(window, Rect, prob2, selectedButton2, imgRGBA_0, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold);
+
+    %100次有反馈
+    [haveres2, totalScore2] = response(window, Rect, prob3, round2, prob2, selectedButton2, imgRGBA_0, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold);
+
+    % ======== 第二轮录制停止 ========
+    Eyelink('StopRecording');
+    WaitSecs(0.1);
+    % ================================
+
+    %% 后测（第二轮）
+    positions = [0.25 0.5 0.75];
+    labels = {'25%', '50%', '75%'};
+    isRunning = true;
+    isEstimatingRange = false;
+    click1 = false;
+    click2 = false;
+    selectedPoint1 = [];
+    selectedPoint2 = [];
+    point2 = [];
+    range2 = [];
+
+    while isRunning
+        drawAxis(window, xStart, xEnd, yPosition, positions, labels, textSize);
+        ShowCursor('Arrow',window);
+        Screen('TextSize', window, textSize);
+        if ~isEstimatingRange
+            DrawFormattedText(window, double('请再次估计该抽奖机的中奖概率'), 'center', yPosition - 300, [0 0 0]);
+        else
+            DrawFormattedText(window, double('请估计中奖概率的80%概率区间'), 'center', yPosition - 300, [0 0 0]);
+        end
+
+        if click1
+            drawSelectedPoint(window, selectedPoint1(1), selectedPoint1(2), xStart, xEnd, yPosition);
+        end
+        if click2
+            drawSelectedPoint(window, selectedPoint2(1), selectedPoint2(2), xStart, xEnd, yPosition);
+            drawArc(window, selectedPoint1(1), selectedPoint2(1), yPosition);
+
+            point1 = calcPercent(selectedPoint1(1), xStart, xEnd);
+            point2 = calcPercent(selectedPoint2(1), xStart, xEnd);
+            if point1 > point2
+                rangeStart = point2;
+                rangeEnd = min((2 * point1 - point2), 100);
+                estimation.range4 = [rangeStart, rangeEnd];
+                DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
+            elseif point1 < point2
+                rangeStart = max((2 * point1 - point2), 0);
+                rangeEnd = point2;
+                estimation.range4 = [rangeStart, rangeEnd];
+                DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
+            else
+                rangeStart = point1;
+                rangeEnd = point1;
+                estimation.range4 = [rangeStart, rangeEnd];
+                DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
+            end
+        end
+
+        [x, y, buttons] = GetMouse;
+        if buttons(1) && x >= xStart && x <= xEnd && y >= yPosition - 50 && y <= yPosition + 50
+            if ~isEstimatingRange
+                click1 = true;
+                selectedPoint1 = [x, y];
+                estimation.point4 = calcPercent(x, xStart, xEnd);
+            else
+                click2 = true;
+                selectedPoint2 = [x, y];
+            end
+        end
+
+        if buttons(1) && x >= confirmButtonX && x <= confirmButtonX + confirmButtonWidth && y >= confirmButtonY && y <= confirmButtonY + confirmButtonHeight
+            if ~isEstimatingRange && click1
+                isEstimatingRange = true;
+            elseif isEstimatingRange && click2
+                isRunning = false;
+            end
+        end
+
+        if click1
+            drawConfirmButton(window, confirmButtonX, confirmButtonY, confirmButtonWidth, confirmButtonHeight, textSize);
+        end
+        label_fontsize = 35;
+        label_x = Rect(3)*0.02;
+        label_y = 90;
+        Screen('TextSize', window, label_fontsize);
+        DrawFormattedText(window, double('你选择的抽奖机:'), label_x, label_y, textColor);
+        Screen('TextSize', window, textSize);
+        trial_wid = 150;
+        trial_hei = 179;                  % round(150 * 4620 / 3864) 预计算
+        trial_pos = [label_x, label_y + 46, label_x + trial_wid, label_y + 46 + trial_hei];
+        PicTexture = Screen('MakeTexture', window, imgRGBA_0{selectedButton2});
+        Screen('BlendFunction', window, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        Screen('DrawTexture', window, PicTexture, [], trial_pos);
+        
+        Screen('Flip', window);
+        WaitSecs(0.01);
+    end
+
+    Screen('FillRect', window, [128 128 128]);
+    DrawFormattedText(window, double('实验结束'), 'center', Rect(4) * 0.3, [0 0 0]);
+    DrawFormattedText(window, double('感谢参与'), 'center', Rect(4) * 0.35, [0 0 0]);
+    Screen('Flip', window);
+    WaitSecs(2);
+    
+    % ======== EyeLink 关闭与数据回传 ========
+    Eyelink('CloseFile');
+    WaitSecs(2);
+    
+    maxRetries = 3;
+    transferSuccess = false;
+    for retry = 1:maxRetries
+        status = Eyelink('ReceiveFile', edfFile, pwd, 0);
+        if status ~= -1 && status ~= 0
+            transferSuccess = true;
+            fprintf('EDF文件传输成功: %s\n', edfFile);
+            break;
+        else
+            fprintf('EDF文件传输第%d次失败，%d秒后重试...\n', retry, 2);
+            WaitSecs(2);
+        end
+    end
+    
+    if ~transferSuccess
+        warning('EDF文件可能未成功传输，请检查 %s 是否存在', edfFile);
+        Eyelink('ReceiveFile', edfFile, pwd, 1);
+    end
+    
+    WaitSecs(0.5);
+    Eyelink('ShutDown');
+    % ====================================================
+    
+    sca;
+    Priority(0);
+    subjectNumber=data{1};
+    gender=data{2};
+    age=data{3};
+    handedness=data{4};
+    datafile=['EXp_sub' subjectNumber '_' gender '_' age '_' handedness];
+    path=pwd;
+    save([path '/data/' datafile '.mat' ],"estimation","nores1","haveres1","totalScore1","nores2","haveres2","totalScore2");
+    
+catch ME
+    try
+        if Eyelink('IsConnected')
+            fprintf('正在抢救EDF数据...\n');
+            Eyelink('CloseFile');
+            WaitSecs(2);
+            for retry = 1:3
+                status = Eyelink('ReceiveFile', edfFile, pwd, 0);
+                if status ~= -1 && status ~= 0
+                    fprintf('EDF文件抢救传输成功\n');
+                    break;
+                end
+                WaitSecs(2);
+            end
+        end
+    catch
+    end
+    Eyelink('ShutDown');
+    sca;
+    psychrethrow(psychlasterror);
+    rethrow(ME);
+end
+
+
+%% 估计板块的函数
+%绘制数轴
+function drawAxis(window, xStart, xEnd, yPosition,positions, labels, textSize)
+Screen('DrawLine', window, [0 0 0], xStart, yPosition, xEnd, yPosition, 5);
+Screen('TextSize', window, textSize);
+DrawFormattedText(window, '0%', xStart, yPosition + 60, [0 0 0]);
+DrawFormattedText(window, '100%', xEnd - 50, yPosition + 60, [0 0 0]);
+for i = 1:length(positions)
+    xPos = xStart + (xEnd - xStart) * positions(i);
+    Screen('DrawLine', window, [0 0 0], xPos, yPosition - 15, xPos, yPosition, 5);
+    DrawFormattedText(window, labels{i}, xPos - 20, yPosition + 60, [0 0 0]);
+end
+end
+
+function drawSelectedPoint(window, x, ~, xStart, xEnd, yPosition)
+Screen('DrawLine', window, [0 0 0], x, yPosition - 15, x, yPosition, 5);
+percent = calcPercent(x, xStart, xEnd);
+DrawFormattedText(window, [num2str(percent), '%'], x - 20, yPosition - 50, [0 0 0]);
+end
+
+function drawConfirmButton(window, confirmButtonX, confirmButtonY, confirmButtonWidth, confirmButtonHeight, textSize)
+Screen('FillRect', window, [128 128 128], [confirmButtonX confirmButtonY confirmButtonX + confirmButtonWidth confirmButtonY + confirmButtonHeight]);
+Screen('FrameRect', window, [0 0 0], [confirmButtonX confirmButtonY confirmButtonX + confirmButtonWidth confirmButtonY + confirmButtonHeight], 3);
+Screen('TextSize', window, textSize);
+textBounds = Screen('TextBounds', window, double('确认'));
+textWidth = textBounds(3) - textBounds(1);
+textHeight = textBounds(4) - textBounds(2);
+textPosX = confirmButtonX + (confirmButtonWidth - textWidth) / 2;
+textPosY = confirmButtonY + (confirmButtonHeight - textHeight) / 2;
+DrawFormattedText(window, double('确认'), textPosX, textPosY + 40, [0 0 0]);
+end
+
+function percent = calcPercent(x, xStart, xEnd)
+percent = round((x - xStart) / (xEnd - xStart) * 100);
+end
+
+function drawArc(window, x1, x2, yPosition)
+if x1 == x2
+    lineWidth = 5;
+    Screen('DrawLine', window, [0 0 0], x1, yPosition - 20, x1, yPosition + 20, lineWidth);
+else
+    bracketHeight = 50;
+    bracketWidth = abs((x2 - x1) * 2);
+    if bracketWidth == 0
+        bracketWidth = 1;
+    end
+    if bracketHeight == 0
+        bracketHeight = 1;
+    end
+    rect = [x1 - bracketWidth / 2, yPosition - bracketHeight, x1 + bracketWidth / 2, yPosition + bracketHeight];
+    if all(rect >= 0) && all(rect([3, 4]) > rect([1, 2]))
+        Screen('FillArc', window, [0 0 0], rect, -90, 180);
+        widthArc = 8;
+        rect2 = [x1 - bracketWidth / 2 + widthArc, yPosition - bracketHeight + widthArc, x1 + bracketWidth / 2 - widthArc, yPosition + bracketHeight - widthArc];
+        if all(rect2 >= 0) && all(rect2([3, 4]) > rect2([1, 2]))
+            Screen('FillArc', window, [128 128 128], rect2, -90, 180);
+        end
+    end
+end
+end
+
+function DrawButtonText(window, text, buttonX, buttonY, buttonWidth, buttonHeight, textSize, textColor)
+Screen('TextSize', window, textSize);
+textBounds = Screen('TextBounds', window, text);
+textWidth = textBounds(3) - textBounds(1);
+textHeight = textBounds(4) - textBounds(2);
+textPosX = buttonX + (buttonWidth - textWidth) / 2;
+textPosY = buttonY + (buttonHeight - textHeight) / 2;
+DrawFormattedText(window, text, textPosX, textPosY, textColor);
+end
