@@ -17,6 +17,8 @@
 
 公开附件为 [组级 10 次窗口数据](../../data/summary/bet_trajectory_aggregate.csv)、[图](bet_trajectory.png)及[数值摘要](bet_trajectory_summary.json)。图仅显示组均值，未公开个人轨迹。复算脚本为 [behavior_bet_trajectory.py](../../analysis/behavior_bet_trajectory.py)，需由有数据访问权限者指定本地 MAT、QC 清单与旧行为 CSV 路径；原始 EDF/MAT 和逐人记录未发布。
 
+第二轮单独的[逐试次时序图](round2_betting_timeseries.png)同时给出每次试验的组投注率和居中 9 次移动平均；对应的[逐试次组级数据](../../data/summary/round2_betting_per_trial.csv)可直接复绘。移动平均只用于显示走势，不是模型拟合或显著性检验。
+
 ```text
 python analysis/behavior_bet_trajectory.py --behavior-dir <行为MAT目录> --qc-manifest <QC清单CSV> --published-trials <旧行为逐试次CSV> --output-dir results/pilot_betting --aggregate-dir data/summary
 ```

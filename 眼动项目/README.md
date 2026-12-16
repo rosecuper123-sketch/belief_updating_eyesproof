@@ -14,7 +14,7 @@
 |[analysis/pupil_trial_trajectory](analysis/pupil_trial_trajectory)|瞳孔分析步骤 01–26，以及选择性复核和绘图程序|
 |[analysis/blink_trial_analysis](analysis/blink_trial_analysis)|眨眼分析步骤 01–11|
 |[docs](docs)|实验方法、结果精简版、后续计划、版本选择证据及运行说明|
-|[results/pilot_betting](results/pilot_betting)|两轮预实验投注率核验、组级图及结果摘要|
+|[results/pilot_betting](results/pilot_betting)|两轮预实验投注率核验、第二轮逐试次时序图及结果摘要|
 |[data/summary](data/summary)|去标识化的组级投注率数据|
 
 ## 阅读顺序

@@ -134,6 +134,31 @@ def main() -> None:
     axes[1].legend(frameon=False)
     fig.savefig(args.output_dir / "bet_trajectory.png", dpi=180)
     plt.close(fig)
+
+    # Dedicated second-round time series: raw group rate at each trial and
+    # a centered 9-trial moving average for visual guidance only.
+    per_trial = second.mean(axis=0)
+    window = 9
+    smooth = np.array([per_trial[max(0, i - window // 2):min(60, i + window // 2 + 1)].mean() for i in range(60)])
+    with (aggregate_dir / "round2_betting_per_trial.csv").open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=["trial_in_block", "n_subjects", "n_bets", "bet_rate", "centered_9_trial_average"])
+        writer.writeheader()
+        for i, (rate, average) in enumerate(zip(per_trial, smooth), 1):
+            writer.writerow(dict(trial_in_block=i, n_subjects=len(second), n_bets=int(second[:, i - 1].sum()),
+                                 bet_rate=f"{rate:.6f}", centered_9_trial_average=f"{average:.6f}"))
+    fig, ax = plt.subplots(figsize=(10, 4.8), constrained_layout=True)
+    trials = np.arange(1, 61)
+    ax.plot(trials, per_trial, color="#9bb2c5", lw=1, marker=".", ms=4, alpha=0.75, label="Observed rate per trial (7 people)")
+    ax.plot(trials, smooth, color="#164b79", lw=2.5, label="Centered 9-trial moving average")
+    for edge in (20.5, 40.5):
+        ax.axvline(edge, color="0.75", lw=0.8, ls="--")
+    ax.set(xlabel="Trial in second feedback round", ylabel="Betting rate", xlim=(1, 60), ylim=(-0.03, 1.03),
+           title="Pilot betting trajectory: second feedback round")
+    ax.grid(alpha=0.2)
+    ax.legend(frameon=False, loc="upper left")
+    fig.savefig(args.output_dir / "round2_betting_timeseries.png", dpi=200)
+    fig.savefig(args.output_dir / "round2_betting_timeseries.svg")
+    plt.close(fig)
     print(json.dumps(results, ensure_ascii=False, indent=2))
 
 
