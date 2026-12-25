@@ -27,6 +27,26 @@ def test_limits():
         assert np.isnan(run(ev)[3][310])
 
 
+def test_device():
+    x=np.full(1500,1000.)
+    x[500:550]=0
+    observed=np.ones(len(x),bool)
+    lost=~observed
+    def classify(eye='L',rule='device'):
+        return process(x,observed,lost,[(450,650,eye)],'left',[],rule=rule)
+    assert classify()[4][0][2]=='probable_blink'
+    assert classify(rule='strict')[4][0][2]=='possible_blink'
+    assert classify('unknown')[4][0][2]=='possible_blink'
+    assert not classify('R')[4]
+    x[449]=0  # mixed gap must not borrow the 500 ms threshold
+    assert not classify()[2].any()
+    x[:]=1000
+    assert classify()[4][0][2]=='possible_blink'
+    observed[530]=False
+    assert classify()[4][0][2]=='tracking_loss'
+    assert not classify()[2].any()
+
+
 def test_flow():
     rng=np.random.default_rng(128)
     wins=np.full(140,np.nan)
@@ -85,8 +105,8 @@ def test_flow():
         assert len(b)==140 and (b.block_index==4).sum()==80
         assert np.isnan(b.iti_probable_blink.iloc[1])
         assert b.iti_coverage.iloc[1]==0
-        assert b.trial_probable_blink.sum()==30
-        assert b.trial_possible_blink.sum()==36
+        assert b.trial_probable_blink.sum()==66
+        assert b.trial_possible_blink.sum()==0
         assert b.primary_mean.count()==120
         assert a.trial_raw_valid.equals(b.trial_raw_valid)
         assert (b.trial_usable>=a.trial_usable).all()
@@ -98,7 +118,13 @@ def test_flow():
         subprocess.run([sys.executable,str(Path(__file__).with_name('run_pipeline.py')),
                         '--subject','S07','--derivatives-dir',str(sub.parent),'--skip-conversion',
                         '--v3-mat',str(sub/'behavior.mat')],check=True)
-        assert len(pd.read_csv(sub/'v3_pad50_limit500'/'conflict.csv'))==80
+        assert len(pd.read_csv(sub/'v31_device_pad50_limit500'/'conflict.csv'))==80
+        strict=analyze(sub,sub/'behavior.mat',rule='strict')
+        assert strict.trial_probable_blink.sum()==30
+        assert strict.trial_possible_blink.sum()==36
+        assert strict.trial_raw_valid.equals(b.trial_raw_valid)
+        assert (b.trial_usable>strict.trial_usable).sum()==36
+        print('strict/device',strict.trial_usable.mean(),b.trial_usable.mean())
         bad=pd.read_csv(sub/'S07_trial_summary.csv')
         bad.loc[10,'outcome']=1-bad.loc[10,'outcome']
         bad.to_csv(sub/'S07_trial_summary.csv',index=False)
@@ -108,9 +134,32 @@ def test_flow():
             assert 'Feedback mismatch' in str(err)
         else:
             raise AssertionError('Corrupt outcome accepted')
+        # Legacy exports have one channel, ITI coincident with end, 60 conflict trials.
+        legacy=bad.query('block_index==4 and result_code==0 and trial_in_block<=60').copy()
+        legacy['global_trial_id']=legacy.trial_id
+        legacy['recorded_eye']='mono'
+        legacy['trial_end_time']=legacy.iti_onset_time
+        legacy.drop(columns=['task_version','result_code']).to_csv(sub/'S07_trial_summary.csv',index=False)
+        from compare_pilot import compare
+        paired=compare(sub)
+        assert len(paired)==60
+        assert paired.device_trial_probable_blink.sum()==30
+        assert paired.strict_trial_probable_blink.sum()==15
+        print(paired.filter(regex="mid_retained").sum())
+        assert paired.device_mid_retained.sum()==paired.strict_mid_retained.sum()==45
+        print('pilot', paired.filter(regex='trial_usable|trial_probable_blink|mid_retained').mean())
+        pd.DataFrame(events+[(0,5,'R')],columns=['blink_start_time','blink_end_time','event_eye']).to_csv(
+            sub/'S07_blink_events.csv',index=False)
+        try:
+            compare(sub)
+        except ValueError as err:
+            assert 'Both blink sides' in str(err)
+        else:
+            raise AssertionError('Mixed eyes accepted')
 
 
 if __name__=='__main__':
+    test_device()
     test_limits()
     test_flow()
     print('PASS')
