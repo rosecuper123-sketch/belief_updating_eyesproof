@@ -5,7 +5,7 @@ sca;
 
 % 初始化
 Screen('Preference'   ...
-    , 'SkipSyncTests', 1);  % 【警告】正式去实验室上机采集数据前，必须将此处的 1 改为 0，否则刺激呈现时间将不准确！！
+    , 'SkipSyncTests', 0);
 test = 1;
 
 %fprintf('PTB版本: %s\n', Screen('Version'));
@@ -35,8 +35,6 @@ try
         end
     end
 
-    round1 = 60 ;%正式实验中60次：对手1的有反馈轮次，测试时一定要 20 的倍数
-    round2 = 60  ;%正式实验中120次：
 
 
 
@@ -48,7 +46,7 @@ try
     data = inputdlg(prompt,title,[1, 50],definput)';
 
     % ======== 输入校验：被试编号为空则终止 ========
-    if isempty(data{1}) || ~isfinite(str2double(data{1}))
+    if isempty(data) || isempty(data{1}) || ~isfinite(str2double(data{1}))
         uiwait(errordlg('错误：被试编号不能为空，程序已终止'));
         sca;
         error('被试编号为空，程序终止');
@@ -59,6 +57,17 @@ try
     % 统一读取带数字编号的眼动线框老虎机图片
     % ==========================================
     % 使用元胞数组精准定义你要求的文件名
+    subject = str2double(data{1});
+    assert(subject>=0 && subject==floor(subject) && subject<1e7);
+    root = fullfile(pwd,'v3_local');
+    if dummymode, root=fullfile(root,'simulation'); end
+    assert(~exist(fullfile(pwd,'eyedata',sprintf('S%02d.edf',subject)),'file'),'EDF already exists');
+    assert(isempty(dir(fullfile(pwd,'behavdata',['EXp_sub' data{1} '_*.mat']))),'Behavior file already exists');
+    plan = buildPlanV3(root,subject);
+    plan.root = root;
+    plan.simulated=logical(dummymode);
+    round1=plan.counts(2);
+    round2=plan.counts(4);
     imageFiles = {'1.3.png', '2.3.png', '3.3.png', '4.3.png', '5.3.png','6.3.png'};
      
     imgRGBA_0 = cell(6, 1);
@@ -119,7 +128,7 @@ try
     textSize = 45;     % 1080p 优化
     
     fixeyelength = round(screenY * 0.12);    % 中央注视区直径（~12%屏高 ≈ 2.6°视角，放宽以兼容校准偏差）
-    fixation_duration_threshold = 0.5;
+    fixation_duration_threshold = plan.hold;
     
     P_key = KbName('P');
     xStart = screenX * 0.2;
@@ -352,11 +361,9 @@ try
     Screen('Flip', window);  % Display PC Reclaim (P0)
     % ==========================================================
 
-    %20次无反馈 
-    [nores1] = noresponse(window, Rect, prob1, selectedButton1, imgRGBA_0, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold, 1, 1, 'NORES', 20);
+    [nores1, log1] = noresponse(window, Rect, prob1, selectedButton1, imgRGBA_0, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold, plan.starts(1), 1, 'NORES', plan.counts(1), plan);
  
-    %60次有反馈
-    [haveres1, totalScore1] = response(window, Rect, prob1, round1, prob1, selectedButton1, imgRGBA_0, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold, 21, 2, 'RES');
+    [haveres1, totalScore1, log2] = response(window, Rect, prob1, round1, prob1, selectedButton1, imgRGBA_0, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold, plan.starts(2), 2, 'RES', plan);
    
     
     %% 后测
@@ -677,11 +684,9 @@ try
     Screen('Flip', window);  % Display PC Reclaim (P0)
     % ==========================================================
 
-    %20次无反馈
-    [nores2] = noresponse(window, Rect, prob2, selectedButton2, imgRGBA_0, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold, 81, 3, 'NORES', 20);
+    [nores2, log3] = noresponse(window, Rect, prob2, selectedButton2, imgRGBA_0, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold, plan.starts(3), 3, 'NORES', plan.counts(3), plan);
 
-    %60次有反馈
-    [haveres2, totalScore2] = response(window, Rect, prob3, round2, prob2, selectedButton2, imgRGBA_0, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold, 101, 4, 'RES');
+    [haveres2, totalScore2, log4] = response(window, Rect, prob3, round2, prob2, selectedButton2, imgRGBA_0, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold, plan.starts(4), 4, 'RES', plan);
 
     
     %% 后测（第二轮）
@@ -783,9 +788,6 @@ try
     end
 
 
-    showTimedBreakAndContinue(window, Rect, textColor, textSize, 90, ...
-        {'本轮投注游戏结束，请休息90秒', '你可以眨眼或活动一下眼球', '请保持头部依然在托架附近，不要大范围移动'}, ...
-        {'休息时间结束', '请重新将下巴和额头放稳', '准备好后按空格键进入下一步'});
 
     Screen('FillRect', window, [128 128 128]);
     DrawFormattedText(window, double('本次实验分配的游戏轮数为：2轮'), 'center', Rect(4) * 0.3, [0 0 0]);
@@ -797,6 +799,7 @@ try
     % ======== 创建数据保存目录 ======== 
     eyeDataDir = fullfile(pwd, 'eyedata');
     behavDataDir = fullfile(pwd, 'behavdata');
+    if dummymode, eyeDataDir=root; behavDataDir=root; end
     if ~exist(eyeDataDir, 'dir'), mkdir(eyeDataDir); end
     if ~exist(behavDataDir, 'dir'), mkdir(behavDataDir); end
     % ===================================
@@ -835,7 +838,7 @@ try
     age=data{3};
     handedness=data{4};
     datafile=['EXp_sub' subjectNumber '_' gender '_' age '_' handedness];
-    save(fullfile(behavDataDir, [datafile '.mat']), "estimation","nores1","haveres1","totalScore1","nores2","haveres2","totalScore2");
+    save(fullfile(behavDataDir, [datafile '.mat']), 'estimation','nores1','haveres1','totalScore1','nores2','haveres2','totalScore2','plan','log1','log2','log3','log4');
     %save(fullfile(behavDataDir, [datafile '.mat']),"haveres2");
 catch ME
     try

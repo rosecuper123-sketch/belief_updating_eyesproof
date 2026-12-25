@@ -1,4 +1,4 @@
-﻿function [nores] = noresponse(window, Rect, prob, selectedButton, imgRGBA, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold, global_trial_start, block_index, block_phase, nRound)
+﻿function [nores, trialLog] = noresponse(window, Rect, prob, selectedButton, imgRGBA, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold, global_trial_start, block_index, block_phase, nRound, plan)
 % global_trial_start/block_index/block_phase/nRound: 全局唯一试次编号与区块元信息
 % 按钮文本/大小/位置
 buttonWidth = 300;
@@ -54,36 +54,42 @@ while true
     WaitSecs(0.01);
 end
 
+attempt=0;
 i = 1;
 while i <= nRound
     tid = global_trial_start + i - 1;
     
-    Eyelink('StartRecording');
+    attempt=attempt+1;
+    HideCursor;
+    assert(Eyelink('StartRecording')==0,'EyeLink recording failed');
     WaitSecs(0.1);
     Eyelink('Message', sprintf('TRIALID %d', tid));
     Eyelink('Message', sprintf('BLOCK_INDEX %d', block_index));
     Eyelink('Message', sprintf('BLOCK_PHASE %s', upper(block_phase)));
     Eyelink('Message', sprintf('TRIAL_IN_BLOCK %d', i));
-    
+    Eyelink('Message','VERSION 3');
+    Eyelink('Message',sprintf('ATTEMPT_ID %d',attempt));
     Eyelink('Command', 'clear_screen 0');
     fixBoxHalf = fixeyelength / 2;
     Eyelink('Command', 'draw_box %d %d %d %d 15', ...
         round(xcenter - fixBoxHalf), round(ycenter - fixBoxHalf), ...
         round(xcenter + fixBoxHalf), round(ycenter + fixBoxHalf));
     
-    [fixSuccess, recalibrated] = WaitFixation(window, xcenter, ycenter, fixeyelength, fixation_duration_threshold, el, P_key);
-    if recalibrated
-        Eyelink('Message', sprintf('NORES_TRIAL_%d_RECALIBRATED', tid));
+    if plan.simulated
+        WaitSecs(plan.hold); fixSuccess=true; recalibrated=false;
+    else
+        [fixSuccess, recalibrated] = WaitFixation(window, xcenter, ycenter, fixeyelength, fixation_duration_threshold, el, P_key);
+    end
+    if recalibrated || ~fixSuccess
+        Eyelink('Message','RETRY');
+        Eyelink('Message','TRIAL_RESULT 1');
         Eyelink('StopRecording');
+        EyelinkDoTrackerSetup(el);
+        KbWait;
         continue;
     end
-    if ~fixSuccess
-        Eyelink('Message', sprintf('NORES_TRIAL_%d_FIXATION_TIMEOUT', tid));
-    end
-    
-    Screen('TextSize', window, textSize);
+    Screen('TextSize',window,textSize);
     SetMouse(xcenter, ycenter, window);
-    ShowCursor('Arrow', window);
     armLen = 35;
     crossCoords = [xcenter-armLen, xcenter+armLen, xcenter, xcenter;
                     ycenter, ycenter, ycenter-armLen, ycenter+armLen];
@@ -91,7 +97,10 @@ while i <= nRound
     [VBLTimestamp, ~, ~, ~, ~] = Screen('Flip', window);
     Eyelink('Message', 'SYNCTIME_FIX');
     Eyelink('Message', sprintf('NORES_TRIAL_%d_FIX_ONSET', tid));
-    WaitSecs(1.0);
+    trialLog(i).baseline = VBLTimestamp;
+    Eyelink('Message','BASELINE_ONSET');
+    frame=Screen('GetFlipInterval',window);
+    deadline=VBLTimestamp+plan.baseline-frame/2;
     
     Screen('TextSize', window, textSize);
     Screen('DrawTexture', window, PicTexture, [], trial_pos);
@@ -119,11 +128,17 @@ while i <= nRound
     DrawFormattedText(window, double('你选择的抽奖机:'), label_x, label_y, textColor);
     Screen('TextSize', window, textSize);
 
-    [VBLTimestamp, ~, ~, ~, ~] = Screen('Flip', window);
+    [VBLTimestamp,~,~,missed]=Screen('Flip',window,deadline);
+    trialLog(i).stimulus=VBLTimestamp;
+    trialLog(i).stimMiss=missed;
     Eyelink('Message', 'SYNCTIME');
     Eyelink('Message', 'STIMULUS_ONSET');
     
-    startTime = GetSecs;
+    ShowCursor('Arrow',window);
+    startTime=VBLTimestamp;
+    [~,~,held]=GetMouse(window);
+    ready=~any(held);
+    restart=false;
     clicked = false;
 
     Eyelink('Command', 'draw_box %d %d %d %d 15', ...
@@ -133,7 +148,8 @@ while i <= nRound
 
     while ~clicked
         [x, y, buttons] = GetMouse;
-        if buttons(1)
+        if ~any(buttons), ready=true; end
+        if ready && buttons(1)
             if x >= betBtnX1 && x <= betBtnX2 && y >= betBtnY1 && y <= betBtnY2
                 HideCursor;
                 nores(i, 1) = 1;
@@ -150,22 +166,24 @@ while i <= nRound
         end
         [~, ~, keyCode] = KbCheck;
         if keyCode(KbName('ESCAPE'))
-            Eyelink('Message', 'TRIAL_RESULT 0');
-            WaitSecs(0.1);
+            Eyelink('Message','TRIAL_RESULT 2');
+            error('Experiment:UserAbort','ESC');
+        elseif keyCode(P_key) && ~clicked
+            Eyelink('Message','RETRY');
+            Eyelink('Message','TRIAL_RESULT 1');
             Eyelink('StopRecording');
-            Screen('Close', PicTexture);
-            sca;
-            return;
-        elseif keyCode(P_key)
             EyelinkDoTrackerSetup(el);
             KbWait;
-            Screen('FillRect', window, [128 128 128]);
-            Screen('Flip', window);
+            restart=true;
+            break;
         end
         WaitSecs(0.01);
     end
     
-    Screen('TextSize', window, textSize);
+    if restart, continue; end
+    trialLog(i).id=tid;
+    trialLog(i).attempt=attempt;
+    trialLog(i).response=startTime+nores(i,2);
     if nores(i, 1) == 1
         DrawFormattedText(window, double('你选择了投币'), 'center', Rect(4) * 0.4, textColor);
     else
@@ -178,20 +196,25 @@ while i <= nRound
     
     [VBLTimestamp, ~, ~, ~, ~] = Screen('Flip', window);
     Eyelink('Message', sprintf('NORES_TRIAL_%d_RESP_%d', tid, nores(i, 1)));
-    WaitSecs(1.0);
+    trialLog(i).confirm=VBLTimestamp;
+    deadline=VBLTimestamp+1-frame/2;
     
     armLen = 35;
     crossCoords = [xcenter-armLen, xcenter+armLen, xcenter, xcenter;
                     ycenter, ycenter, ycenter-armLen, ycenter+armLen];
     Screen('DrawLines', window, crossCoords, 4, [0 0 0]);
-    [VBLTimestamp, ~, ~, ~, ~] = Screen('Flip', window);
+    [VBLTimestamp,~,~,missed]=Screen('Flip',window,deadline);
+    trialLog(i).iti=VBLTimestamp;
+    trialLog(i).itiMiss=missed;
     Eyelink('Message', sprintf('NORES_TRIAL_%d_ITI_ONSET', tid));
-    Eyelink('Message', 'TRIAL_RESULT 0');
-    iti_duration = 2.5 + rand() * 1.5;
-    WaitSecs(iti_duration);
-    
-    WaitSecs(0.1);
+    WaitSecs('UntilTime',VBLTimestamp+plan.iti(tid));
+    trialLog(i).itiEnd=GetSecs;
+    Eyelink('Message','ITI_OFFSET');
+    Eyelink('Message','TRIAL_RESULT 0');
+    WaitSecs(.1);
     Eyelink('StopRecording');
+    attempt=0;
+    save(fullfile(plan.root,sprintf('S%02d_B%d.mat',plan.subject,block_index)),'trialLog','nores','i');
 
     i = i + 1;
 end

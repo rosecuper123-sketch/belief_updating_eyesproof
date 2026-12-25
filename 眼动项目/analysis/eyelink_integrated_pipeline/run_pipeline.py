@@ -24,6 +24,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--post-window-ms", type=int, nargs=2, default=None, metavar=("START", "END"))
     parser.add_argument("--smooth-trials", type=int, default=9)
     parser.add_argument("--output-dir", type=Path, default=None, help="Only used for a single subject analysis.")
+    parser.add_argument('--v3-mat', type=Path, help='V3 behavior MAT for one --subject. All 140 trials.')
     return parser.parse_args()
 
 
@@ -43,6 +44,20 @@ def main() -> None:
         post_window_ms=tuple(args.post_window_ms) if args.post_window_ms is not None else None,
         smooth_trials=args.smooth_trials,
     )
+
+    if args.v3_mat:
+        if not args.subject or args.all_subjects or args.subjects_from_data:
+            raise SystemExit('V3 needs one --subject per behavior MAT')
+        from run_v3 import analyze
+        if not args.skip_conversion:
+            from eyelink_pipeline.matlab_bridge import run_matlab_conversion
+            run_matlab_conversion(data_dir=config.data_dir, edfmex_dir=config.edfmex_dir,
+                output_dir=config.derivatives_dir, workflow_dir=config.matlab_workflow_dir,
+                matlab_executable=config.matlab_executable, conversion_script=config.conversion_script,
+                timeout_sec=None, force_reprocess=True)
+        result = analyze(args.derivatives_dir / args.subject, args.v3_mat)
+        print(f'V3: {len(result)} trials')
+        return
 
     if args.subject and args.skip_conversion:
         subject_dir = args.derivatives_dir / args.subject

@@ -4,7 +4,7 @@ function results = run_eyelink_workflow_v5(dataDir, edfmexDir, outputDir)
 % MATLAB layer is intentionally conservative: no interpolation, filtering, or
 % baseline correction is applied here. Python owns preprocessing and analysis.
 
-    converterVersion = 'run_eyelink_workflow_v5_eye_events_segments_v3';
+    converterVersion = 'run_eyelink_workflow_v5_eye_events_segments_v3_attempts';
     saveRawEdfMat = false;
     saveFullWorkspace = false;
     scriptDir = fileparts(mfilename('fullpath'));
@@ -172,7 +172,9 @@ function eyeData = select_recorded_eye_samples(edf, msgTable)
     selectedIdx = NaN;
     source = 'single_eye_matrix';
     recordedEye = 'mono';
-    if strcmp(requested, 'left') && nEyes >= 1
+    if strcmp(requested,'right') && nEyes==1
+        selectedIdx=1; recordedEye='right'; source='EYE_USED_message';
+    elseif strcmp(requested, 'left') && nEyes >= 1
         selectedIdx = 1; recordedEye = 'left'; source = 'EYE_USED_message';
     elseif strcmp(requested, 'right') && nEyes >= 2
         selectedIdx = 2; recordedEye = 'right'; source = 'EYE_USED_message';
@@ -392,10 +394,15 @@ function trialTable = build_trial_table(edf, sourceName, eyeData, segmentTable)
     trialDurationMs = nan(nTrials, 1); trialDurationSec = nan(nTrials, 1); nFix = zeros(nTrials, 1); nSacc = zeros(nTrials, 1); nBlink = zeros(nTrials, 1); blinkRate = nan(nTrials, 1);
     meanPupil = nan(nTrials, 1); medianPupil = nan(nTrials, 1); stdPupil = nan(nTrials, 1); minPupil = nan(nTrials, 1); maxPupil = nan(nTrials, 1); validPupilRatio = nan(nTrials, 1); pupilZeroRatio = nan(nTrials, 1); pupilExtremeRatio = nan(nTrials, 1); validGazeRatio = nan(nTrials, 1);
     qcMissingCoreMessages = false(nTrials, 1); qcInvalidTimeOrder = false(nTrials, 1); qcLowValidPupil = false(nTrials, 1); qcDuplicateRawTrialId = count_duplicates(rawTrialId) > 1;
+    resultCode=nan(nTrials,1); attemptId=resultCode; outcome=resultCode; version=resultCode;
     for iTrial = 1:nTrials
         startTime = trialStartTime(iTrial);
         if ~isnan(nextStart(iTrial)); chunkMask = msgTable.time >= startTime & msgTable.time < nextStart(iTrial); else; chunkMask = msgTable.time >= startTime; end
         chunk = msgTable(chunkMask, :);
+        resultCode(iTrial)=first_token_as_number(chunk.message,'^TRIAL_RESULT\s+(\d+)');
+        attemptId(iTrial)=first_token_as_number(chunk.message,'^ATTEMPT_ID\s+(\d+)');
+        version(iTrial)=first_token_as_number(chunk.message,'^VERSION\s+(\d+)');
+        outcome(iTrial)=first_token_as_number(chunk.message,'^OUTCOME\s+(\d+)');
         explicitBlockIndex = first_token_as_number(chunk.message, '^BLOCK_INDEX\s+(\d+)');
         explicitBlockPhase = first_token_as_text(chunk.message, '^BLOCK_PHASE\s+(\w+)');
         explicitTrialInBlock = first_token_as_number(chunk.message, '^TRIAL_IN_BLOCK\s+(\d+)');
@@ -433,6 +440,13 @@ function trialTable = build_trial_table(edf, sourceName, eyeData, segmentTable)
     sourceCol = repmat({sourceName}, nTrials, 1); recordedEye = repmat({eyeData.recorded_eye}, nTrials, 1); eyeSource = repmat({eyeData.eye_selection_source}, nTrials, 1);
     trialTable = table(sourceCol, recordedEye, eyeSource, rawTrialId, trialSequence, globalTrialId, trialStartTime, nextStart, trialResult, trialEnd, phaseLabel, blockPhase, blockIndex, trialInBlock, fixOnset, stimulusOnset, responseMade, expectancyOnset, feedbackOnset, itiOnset, trialEndSource, trialDurationMs, trialDurationSec, nFix, nSacc, nBlink, blinkRate, meanPupil, medianPupil, stdPupil, minPupil, maxPupil, validPupilRatio, validGazeRatio, pupilZeroRatio, pupilExtremeRatio, qcMissingCoreMessages, qcInvalidTimeOrder, qcLowValidPupil, qcDuplicateRawTrialId, hasExplicitMetadata, ...
         'VariableNames', {'source_file', 'recorded_eye', 'eye_selection_source', 'trial_id', 'trial_sequence', 'global_trial_id', 'trial_start_time', 'next_trial_start_time', 'trial_result_time', 'trial_end_time', 'phase_label', 'block_phase', 'block_index', 'trial_in_block', 'fix_onset_time', 'stimulus_onset_time', 'response_made_time', 'expectancy_onset_time', 'feedback_onset_time', 'iti_onset_time', 'trial_end_source', 'trial_duration_ms', 'trial_duration_sec', 'n_fixations', 'n_saccades', 'n_blinks', 'blink_rate_per_min', 'mean_pupil_size', 'median_pupil_size', 'std_pupil_size', 'min_pupil_size', 'max_pupil_size', 'valid_pupil_ratio', 'valid_gaze_ratio', 'pupil_zero_ratio', 'pupil_extreme_ratio', 'qc_missing_core_messages', 'qc_invalid_time_order', 'qc_low_valid_pupil', 'qc_duplicate_raw_trial_id', 'has_explicit_block_metadata'});
+    if any(version==3)
+        trialTable.global_trial_id=rawTrialId;
+    end
+    trialTable.result_code=resultCode;
+    trialTable.attempt_id=attemptId;
+    trialTable.task_version=version;
+    trialTable.outcome=outcome;
 end
 
 function blinkTable = blink_events_to_table(edf, sourceName, eyeData, trialTable)
