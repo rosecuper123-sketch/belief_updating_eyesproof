@@ -125,6 +125,7 @@ function [success, recalibrated] = WaitFixation(window, xcenter, ycenter, fixeye
        
         
         Screen('Flip', window);
+        debugV3('capture',window,sprintf('fixation_inROI%d',in_roi));
         
         if in_roi
             if isnan(first), first=last; end

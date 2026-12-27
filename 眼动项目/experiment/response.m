@@ -32,6 +32,7 @@ Screen('TextSize', window, textSize);
 Screen('DrawTexture', window, PicTexture, [], trial_pos);
 
 Screen('Flip', window);
+debugV3('capture',window,sprintf('B%d_intro',block_index));
 WaitSecs(0.3);
 while true
     [keyIsDown, ~, keyCode] = KbCheck;
@@ -41,6 +42,7 @@ while true
         elseif keyCode(KbName('ESCAPE'))
             Screen('Close', PicTexture);
             sca;
+            if debugV3('active'), error('Experiment:UserAbort','ESC'); end
             return;
         elseif keyCode(P_key)
             EyelinkDoTrackerSetup(el);
@@ -63,6 +65,7 @@ while i <= nRound
         DrawFormattedText(window,double('请休息30秒，随后进行漂移校正'),'center','center',textColor);
         Screen('Flip',window);
         untilTime=GetSecs+plan.pause;
+        debugV3('capture',window,sprintf('B%d_midbreak',block_index));
         while GetSecs<untilTime
             [~,~,keys]=KbCheck;
             if keys(KbName('ESCAPE')), error('Experiment:UserAbort','ESC'); end
@@ -124,6 +127,7 @@ while i <= nRound
     Eyelink('Message','BASELINE_ONSET');
     frame=Screen('GetFlipInterval',window);
     deadline=VBLTimestamp+plan.baseline-frame/2;
+    debugV3('capture',window,sprintf('B%d_baseline',block_index));
     
     Screen('DrawTexture', window, PicTexture, [], trial_pos);
     DrawFormattedText(window, [double('总代币数：'), double(num2str(totalScore))], 2 * Rect(3) / 3, Rect(4)/5, textColor);
@@ -153,6 +157,7 @@ while i <= nRound
     trialLog(i).stimMiss=missed;
     Eyelink('Message', 'SYNCTIME');
     Eyelink('Message', 'STIMULUS_ONSET');
+    debugV3('capture',window,sprintf('B%d_choice',block_index));
     
     ShowCursor('Arrow',window);
     startTime=VBLTimestamp;
@@ -195,6 +200,7 @@ while i <= nRound
     trialLog(i).id=tid;
     trialLog(i).attempt=attempt;
     trialLog(i).response=startTime+haveres(i,2);
+    if debugV3('active'), Eyelink('Message',sprintf('DBG_CHOICE %d %d',tid,haveres(i,1))); end
     opponentChoice = opponentActions(i);
     haveres(i, 3) = opponentChoice;
 
@@ -226,6 +232,7 @@ while i <= nRound
     Eyelink('Message', sprintf('RES_TRIAL_%d_EXPECTANCY_ONSET', tid));
     trialLog(i).expect=VBLTimestamp;
     deadline=VBLTimestamp+plan.expect(tid)-frame/2;
+    debugV3('capture',window,sprintf('B%d_expect',block_index));
     
     if score == 1
         line1 = [double('你选择'), double(myActionString)];
@@ -261,6 +268,8 @@ while i <= nRound
     Eyelink('Message', sprintf('RES_TRIAL_%d_FB_ONSET_SCORE_%d', tid, score));
     Eyelink('Message',sprintf('OUTCOME %d',opponentChoice));
     deadline=VBLTimestamp+plan.feedback-frame/2;
+    if debugV3('active'), Eyelink('Message',sprintf('DBG_SCORE %d %d %d',tid,score,totalScore)); end
+    debugV3('capture',window,sprintf('B%d_feedback_bet%d_win%d',block_index,haveres(i,1),opponentChoice));
     save(fullfile(plan.root,sprintf('S%02d_B%d.mat',plan.subject,block_index)),'trialLog','haveres','totalScore','i');
     
     armLen = 35;
@@ -272,12 +281,14 @@ while i <= nRound
     trialLog(i).itiMiss=missed;
     Eyelink('Message','FB_OFFSET');
     Eyelink('Message', sprintf('RES_TRIAL_%d_ITI_ONSET', tid));
+    debugV3('capture',window,sprintf('B%d_iti',block_index));
     WaitSecs('UntilTime',VBLTimestamp+plan.iti(tid));
     trialLog(i).itiEnd=GetSecs;
     Eyelink('Message','ITI_OFFSET');
     Eyelink('Message','TRIAL_RESULT 0');
     WaitSecs(.1);
     Eyelink('StopRecording');
+    debugV3('meta',sprintf('complete T%d B%d attempt%d',tid,block_index,attempt));
     attempt=0;
     save(fullfile(plan.root,sprintf('S%02d_B%d.mat',plan.subject,block_index)),'trialLog','haveres','i');
 
@@ -302,6 +313,7 @@ while true
             break;
         elseif keyCode(KbName('ESCAPE'))
             sca;
+            if debugV3('active'), error('Experiment:UserAbort','ESC'); end
             return;
         elseif keyCode(P_key)
             EyelinkDoTrackerSetup(el);

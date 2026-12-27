@@ -139,6 +139,7 @@ while isRunning
     
     % 显示屏幕内容
     Screen('Flip', window);
+    debugV3('capture',window,sprintf('round%d_machine_select',round_));
 end
 
 % 显示本轮合作概率
@@ -152,6 +153,7 @@ Screen('TextStyle', window, 0);
 Screen('TextSize', window, textSize);
 DrawFormattedText(window, double('按空格键进入下一步'), 'center', Rect(4) * 0.6, textColor);
 Screen('Flip', window);
+debugV3('capture',window,sprintf('round%d_prior',round_));
 
 % 修复3：清空残余按键，并加入延时释放 CPU
 WaitSecs(0.3);

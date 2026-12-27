@@ -1,4 +1,4 @@
-﻿function [nores, trialLog] = noresponse(window, Rect, prob, selectedButton, imgRGBA, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold, global_trial_start, block_index, block_phase, nRound, plan)
+function [nores, trialLog] = noresponse(window, Rect, prob, selectedButton, imgRGBA, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold, global_trial_start, block_index, block_phase, nRound, plan)
 % global_trial_start/block_index/block_phase/nRound: 全局唯一试次编号与区块元信息
 % 按钮文本/大小/位置
 buttonWidth = 300;
@@ -30,6 +30,7 @@ DrawFormattedText(window, double('按回车键开始'), 'center', Rect(4) * 0.6,
 
 % 显示屏幕内容
 Screen('Flip', window);
+debugV3('capture',window,sprintf('B%d_intro',block_index));
 
 WaitSecs(0.3);
 while true
@@ -41,6 +42,7 @@ while true
         elseif keyCode(KbName('ESCAPE'))
             Screen('Close', PicTexture);
             sca;
+            if debugV3('active'), error('Experiment:UserAbort','ESC'); end
             return;
         elseif keyCode(P_key)  % 实验员按P键重新校准
             EyelinkDoTrackerSetup(el);
@@ -101,6 +103,7 @@ while i <= nRound
     Eyelink('Message','BASELINE_ONSET');
     frame=Screen('GetFlipInterval',window);
     deadline=VBLTimestamp+plan.baseline-frame/2;
+    debugV3('capture',window,sprintf('B%d_baseline',block_index));
     
     Screen('TextSize', window, textSize);
     Screen('DrawTexture', window, PicTexture, [], trial_pos);
@@ -133,6 +136,7 @@ while i <= nRound
     trialLog(i).stimMiss=missed;
     Eyelink('Message', 'SYNCTIME');
     Eyelink('Message', 'STIMULUS_ONSET');
+    debugV3('capture',window,sprintf('B%d_choice',block_index));
     
     ShowCursor('Arrow',window);
     startTime=VBLTimestamp;
@@ -184,6 +188,7 @@ while i <= nRound
     trialLog(i).id=tid;
     trialLog(i).attempt=attempt;
     trialLog(i).response=startTime+nores(i,2);
+    if debugV3('active'), Eyelink('Message',sprintf('DBG_CHOICE %d %d',tid,nores(i,1))); end
     if nores(i, 1) == 1
         DrawFormattedText(window, double('你选择了投币'), 'center', Rect(4) * 0.4, textColor);
     else
@@ -198,6 +203,7 @@ while i <= nRound
     Eyelink('Message', sprintf('NORES_TRIAL_%d_RESP_%d', tid, nores(i, 1)));
     trialLog(i).confirm=VBLTimestamp;
     deadline=VBLTimestamp+1-frame/2;
+    debugV3('capture',window,sprintf('B%d_confirm_bet%d',block_index,nores(i,1)));
     
     armLen = 35;
     crossCoords = [xcenter-armLen, xcenter+armLen, xcenter, xcenter;
@@ -207,12 +213,14 @@ while i <= nRound
     trialLog(i).iti=VBLTimestamp;
     trialLog(i).itiMiss=missed;
     Eyelink('Message', sprintf('NORES_TRIAL_%d_ITI_ONSET', tid));
+    debugV3('capture',window,sprintf('B%d_iti',block_index));
     WaitSecs('UntilTime',VBLTimestamp+plan.iti(tid));
     trialLog(i).itiEnd=GetSecs;
     Eyelink('Message','ITI_OFFSET');
     Eyelink('Message','TRIAL_RESULT 0');
     WaitSecs(.1);
     Eyelink('StopRecording');
+    debugV3('meta',sprintf('complete T%d B%d attempt%d',tid,block_index,attempt));
     attempt=0;
     save(fullfile(plan.root,sprintf('S%02d_B%d.mat',plan.subject,block_index)),'trialLog','nores','i');
 

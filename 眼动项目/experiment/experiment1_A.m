@@ -25,6 +25,7 @@ try
 
     % 眼动模式开关（0=真实EyeLink, 1=本地调试, 正式实验必须为0）
     dummymode = 0;
+    dbg = debugV3('get');
 
     if dummymode == 1
         answer = questdlg('当前为模拟模式(dummymode=1)，不会记录真实眼动数据！', ...
@@ -43,7 +44,11 @@ try
     title = 'Exp infor'; % The title of the dialog box
     definput = {'','','',''}; % Default input value(s)
     % Using inputdlg() to obtain information and save it to cell array
-    data = inputdlg(prompt,title,[1, 50],definput)';
+    if dbg.active
+        data = {'0','0','0','0'}; % test operator, no participant metadata
+    else
+        data = inputdlg(prompt,title,[1, 50],definput)';
+    end
 
     % ======== 输入校验：被试编号为空则终止 ========
     if isempty(data) || isempty(data{1}) || ~isfinite(str2double(data{1}))
@@ -61,11 +66,20 @@ try
     assert(subject>=0 && subject==floor(subject) && subject<1e7);
     root = fullfile(pwd,'v3_local');
     if dummymode, root=fullfile(root,'simulation'); end
+    if ~dbg.active
     assert(~exist(fullfile(pwd,'eyedata',sprintf('S%02d.edf',subject)),'file'),'EDF already exists');
     assert(isempty(dir(fullfile(pwd,'behavdata',['EXp_sub' data{1} '_*.mat']))),'Behavior file already exists');
-    plan = buildPlanV3(root,subject);
+    end
+    if dbg.active
+        root=dbg.session;
+        plan=debugV3('plan', buildPlanV3(root,subject,dbg.seeds));
+        eyeDataDir=root; behavDataDir=root;
+    else
+        plan = buildPlanV3(root,subject);
+    end
     plan.root = root;
     plan.simulated=logical(dummymode);
+    if dbg.active, save(fullfile(root,'plan.mat'),'plan'); end
     round1=plan.counts(2);
     round2=plan.counts(4);
     imageFiles = {'1.3.png', '2.3.png', '3.3.png', '4.3.png', '5.3.png','6.3.png'};
@@ -99,6 +113,7 @@ try
     EyelinkUpdateDefaults(el);
     
     edfFile = sprintf('S%02d.edf', str2double(data{1}));
+    if dbg.active, edfFile=dbg.edfName; end
     if length(edfFile) > 12
         error('EDF文件名过长(不含后缀超8个字符): %s', edfFile);
     end
@@ -106,13 +121,41 @@ try
         sca;
         error('Eyelink Init failed');
     end
-    Eyelink('Command', 'sample_rate = 1000');
-    Eyelink('Command', 'file_event_filter = LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT');
-    Eyelink('Command', 'file_sample_data  = LEFT,RIGHT,GAZE,HREF,AREA,GAZERES,STATUS,INPUT,PUPIL');
-    Eyelink('Command', 'link_event_filter = LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT');
-    Eyelink('Command', 'link_sample_data  = LEFT,RIGHT,GAZE,GAZERES,AREA,STATUS,INPUT,PUPIL');
-    Eyelink('Command', 'recording_parse_type = GAZE');
-    Eyelink('Command', 'heuristic_filter = 1');
+    if dbg.active
+        debugV3('command', 'sample_rate = 1000');
+    else
+        Eyelink('Command', 'sample_rate = 1000');
+    end
+    if dbg.active
+        debugV3('command', 'file_event_filter = LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT');
+    else
+        Eyelink('Command', 'file_event_filter = LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT');
+    end
+    if dbg.active
+        debugV3('command', 'file_sample_data  = LEFT,RIGHT,GAZE,HREF,AREA,GAZERES,STATUS,INPUT,PUPIL');
+    else
+        Eyelink('Command', 'file_sample_data  = LEFT,RIGHT,GAZE,HREF,AREA,GAZERES,STATUS,INPUT,PUPIL');
+    end
+    if dbg.active
+        debugV3('command', 'link_event_filter = LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT');
+    else
+        Eyelink('Command', 'link_event_filter = LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT');
+    end
+    if dbg.active
+        debugV3('command', 'link_sample_data  = LEFT,RIGHT,GAZE,GAZERES,AREA,STATUS,INPUT,PUPIL');
+    else
+        Eyelink('Command', 'link_sample_data  = LEFT,RIGHT,GAZE,GAZERES,AREA,STATUS,INPUT,PUPIL');
+    end
+    if dbg.active
+        debugV3('command', 'recording_parse_type = GAZE');
+    else
+        Eyelink('Command', 'recording_parse_type = GAZE');
+    end
+    if dbg.active
+        debugV3('command', 'heuristic_filter = 1');
+    else
+        Eyelink('Command', 'heuristic_filter = 1');
+    end
     openStatus = Eyelink('Openfile', edfFile);
     if openStatus ~= 0
         sca;
@@ -125,6 +168,11 @@ try
     [screenX, screenY] = Screen('WindowSize', window);
     [xcenter, ycenter] = WindowCenter(window);
 
+    if dbg.active
+        frameInterval=Screen('GetFlipInterval',window);
+        debugV3('meta',sprintf('screen=%dx%d; IFI=%.9f s; MATLAB=%s; computer=%s',screenX,screenY,frameInterval,version,computer));
+        save(fullfile(root,'display.mat'),'screenX','screenY','Rect','frameInterval');
+    end
     textSize = 45;     % 1080p 优化
     
     fixeyelength = round(screenY * 0.12);    % 中央注视区直径（~12%屏高 ≈ 2.6°视角，放宽以兼容校准偏差）
@@ -151,6 +199,7 @@ try
     DrawFormattedText(window, double('你需要在每轮游戏前选择一个未知概率的抽奖机，并根据指导进行投注与抽奖'), 'center', Rect(4) * 0.55, textColor);
     DrawFormattedText(window, double('按空格键进入游戏'), 'center', Rect(4) * 0.75, textColor);
     Screen('Flip', window);
+    debugV3('capture',window,'welcome');
     WaitSecs(0.3);
     while true
         [keyIsDown, ~, keyCode] = KbCheck;
@@ -159,6 +208,7 @@ try
                 break;
             elseif keyCode(KbName('ESCAPE'))
                 sca;
+                if dbg.active, error('Experiment:UserAbort','ESC'); end
                 return;
             elseif keyCode(P_key)
                 EyelinkDoTrackerSetup(el);
@@ -185,6 +235,7 @@ try
     range1 = [];
 
     while isRunning
+        dbgRange=isEstimatingRange; dbgClick1=click1; dbgClick2=click2;
         drawAxis(window, xStart, xEnd, yPosition, positions, labels, textSize);
 
         Screen('TextSize', window, textSize);
@@ -261,6 +312,7 @@ try
         Screen('TextStyle', window, 0);
         Screen('TextSize', window, textSize);
         Screen('Flip', window);
+        debugV3('capture',window,sprintf('r1_pre_range%d_point%d_bound%d',dbgRange,dbgClick1,dbgClick2));
         WaitSecs(0.01);
     end
 
@@ -277,6 +329,7 @@ try
     DrawFormattedText(window, double('你需要尽可能获得更多代币'), 'center', Rect(4) * 0.75, textColor);
     DrawFormattedText(window, double('按空格键开始游玩'), 'center', Rect(4) * 0.90, textColor);
     Screen('Flip', window);
+    debugV3('capture',window,'round1_transition');
 
     WaitSecs(0.3);
     while true
@@ -286,6 +339,7 @@ try
                 break;
             elseif keyCode(KbName('ESCAPE'))
                 sca;
+                if dbg.active, error('Experiment:UserAbort','ESC'); end
                 return;
             elseif keyCode(P_key)
                 EyelinkDoTrackerSetup(el);
@@ -306,6 +360,7 @@ try
     DrawFormattedText(window, double('你可以像日常使用电脑时一样自然地转动眼球并眨眼'), 'center', Rect(4) * 0.65, textColor);
     DrawFormattedText(window, double('按空格键进入游戏'), 'center', Rect(4) * 0.80, textColor);
     Screen('Flip', window);
+    debugV3('capture',window,'round1_rules_1');
     WaitSecs(0.3);
     while true
         [keyIsDown, ~, keyCode] = KbCheck;
@@ -331,6 +386,7 @@ try
     DrawFormattedText(window, double('当圆点静止时，请盯住圆点的中心，直到它消失或移动'), 'center', Rect(4) * 0.55, textColor);
     DrawFormattedText(window, double('准备好后请按空格键进入校正程序'), 'center', Rect(4) * 0.75, textColor);
     Screen('Flip', window);
+    debugV3('capture',window,'round1_rules_2');
     WaitSecs(0.3);
     while true
         [keyIsDown, ~, keyCode] = KbCheck;
@@ -379,6 +435,7 @@ try
     range2 = [];
 
     while isRunning
+        dbgRange=isEstimatingRange; dbgClick1=click1; dbgClick2=click2;
         drawAxis(window, xStart, xEnd, yPosition, positions, labels, textSize);
         ShowCursor('Arrow',window);
         Screen('TextSize', window, textSize);
@@ -460,6 +517,7 @@ try
         Screen('DrawTexture', window, PicTexture, [], trial_pos);
         Screen('Close', PicTexture);
         Screen('Flip', window);
+        debugV3('capture',window,sprintf('r1_post_range%d_point%d_bound%d',dbgRange,dbgClick1,dbgClick2));
         WaitSecs(0.01);
     end
     
@@ -477,6 +535,7 @@ try
     DrawFormattedText(window, double('你需要重新选择一台抽奖机，并根据指导完成游戏'), 'center', Rect(4) * 0.45, textColor);
     DrawFormattedText(window, double('按空格键进入游戏'), 'center', Rect(4) * 0.55, textColor);
     Screen('Flip', window);
+    debugV3('capture',window,'round2_transition');
     WaitSecs(0.3);
     while true
         [keyIsDown, ~, keyCode] = KbCheck;
@@ -508,6 +567,7 @@ try
     range1 = [];
 
     while isRunning
+        dbgRange=isEstimatingRange; dbgClick1=click1; dbgClick2=click2;
         drawAxis(window, xStart, xEnd, yPosition, positions, labels, textSize);
         ShowCursor('Arrow',window);
         Screen('TextSize', window, textSize);
@@ -582,6 +642,7 @@ try
         Screen('TextStyle', window, 0);
         Screen('TextSize', window, textSize);
         Screen('Flip', window);
+        debugV3('capture',window,sprintf('r2_pre_range%d_point%d_bound%d',dbgRange,dbgClick1,dbgClick2));
         WaitSecs(0.01);
     end
 
@@ -601,6 +662,7 @@ try
     DrawFormattedText(window, double('你需要尽可能获得更多代币'), 'center', Rect(4) * 0.75, textColor);
     DrawFormattedText(window, double('按空格键开始游玩'), 'center', Rect(4) * 0.90, textColor);
     Screen('Flip', window);
+    debugV3('capture',window,'round2_transition_rules');
 
     WaitSecs(0.3);
     while true
@@ -610,6 +672,7 @@ try
                 break;
             elseif keyCode(KbName('ESCAPE'))
                 sca;
+                if dbg.active, error('Experiment:UserAbort','ESC'); end
                 return;
             elseif keyCode(P_key)
                 EyelinkDoTrackerSetup(el);
@@ -631,6 +694,7 @@ try
     DrawFormattedText(window, double('你可以像日常使用电脑时一样自然地转动眼球与眨眼'), 'center', Rect(4) * 0.65, textColor);
     DrawFormattedText(window, double('按空格键进入游戏'), 'center', Rect(4) * 0.80, textColor);
     Screen('Flip', window);
+    debugV3('capture',window,'round2_rules_1');
     WaitSecs(0.3);
     while true
         [keyIsDown, ~, keyCode] = KbCheck;
@@ -656,6 +720,7 @@ try
     DrawFormattedText(window, double('当圆点静止时，请盯住圆点的中心，直到它消失或移动'), 'center', Rect(4) * 0.45, textColor);
     DrawFormattedText(window, double('准备好后请按空格键进入校正程序'), 'center', Rect(4) * 0.75, textColor);
     Screen('Flip', window);
+    debugV3('capture',window,'round2_rules_2');
     WaitSecs(0.3);
     while true
         [keyIsDown, ~, keyCode] = KbCheck;
@@ -702,6 +767,7 @@ try
     range2 = [];
 
     while isRunning
+        dbgRange=isEstimatingRange; dbgClick1=click1; dbgClick2=click2;
         drawAxis(window, xStart, xEnd, yPosition, positions, labels, textSize);
         ShowCursor('Arrow',window);
         Screen('TextSize', window, textSize);
@@ -784,6 +850,7 @@ try
         Screen('Close', PicTexture);
         
         Screen('Flip', window);
+        debugV3('capture',window,sprintf('r2_post_range%d_point%d_bound%d',dbgRange,dbgClick1,dbgClick2));
         WaitSecs(0.01);
     end
 
@@ -794,16 +861,18 @@ try
     DrawFormattedText(window, double('你已完成本次游戏的全部轮次'), 'center', Rect(4) * 0.4, [0 0 0]);
     DrawFormattedText(window, double('实验结束，感谢参与'), 'center', Rect(4) * 0.5, [0 0 0]);
     Screen('Flip', window);
+    debugV3('capture',window,'finished');
     WaitSecs(2);
     
     % ======== 创建数据保存目录 ======== 
     eyeDataDir = fullfile(pwd, 'eyedata');
     behavDataDir = fullfile(pwd, 'behavdata');
-    if dummymode, eyeDataDir=root; behavDataDir=root; end
+    if dummymode || dbg.active, eyeDataDir=root; behavDataDir=root; end
     if ~exist(eyeDataDir, 'dir'), mkdir(eyeDataDir); end
     if ~exist(behavDataDir, 'dir'), mkdir(behavDataDir); end
     % ===================================
 
+    if dbg.active, save(fullfile(root,'behavior.mat'),'estimation','nores1','haveres1','totalScore1','nores2','haveres2','totalScore2','plan','log1','log2','log3','log4'); end
     % ======== EyeLink 关闭与数据回传 ========
     Eyelink('CloseFile');
     WaitSecs(2);
@@ -838,13 +907,18 @@ try
     age=data{3};
     handedness=data{4};
     datafile=['EXp_sub' subjectNumber '_' gender '_' age '_' handedness];
-    save(fullfile(behavDataDir, [datafile '.mat']), 'estimation','nores1','haveres1','totalScore1','nores2','haveres2','totalScore2','plan','log1','log2','log3','log4');
+    if dbg.active
+        debugV3('meta',sprintf('transferSuccess=%d',transferSuccess));
+    else
+        save(fullfile(behavDataDir, [datafile '.mat']), 'estimation','nores1','haveres1','totalScore1','nores2','haveres2','totalScore2','plan','log1','log2','log3','log4');
+    end
     %save(fullfile(behavDataDir, [datafile '.mat']),"haveres2");
 catch ME
+    if ~exist('dbg','var'), dbg=debugV3('get'); end
     try
         if Eyelink('IsConnected')
             fprintf('正在抢救EDF数据...\n');
-            if ~exist('eyeDataDir', 'var'), eyeDataDir = fullfile(pwd, 'eyedata'); end
+            if dbg.active, eyeDataDir=dbg.session; elseif ~exist('eyeDataDir', 'var'), eyeDataDir = fullfile(pwd, 'eyedata'); end
             if ~exist(eyeDataDir, 'dir'), mkdir(eyeDataDir); end
             Eyelink('StopRecording');
             Eyelink('CloseFile');
@@ -967,6 +1041,7 @@ while true
         DrawFormattedText(window, double('休息结束后页面会自动跳转'), ...
             'center', Rect(4) * 0.73, textColor);
         Screen('Flip', window);
+    debugV3('capture',window,'round_break');
         lastRemaining = remaining;
     end
 
@@ -981,6 +1056,7 @@ Screen('FillRect', window, [128 128 128]);
 drawCenteredLines(window, textColor, textSize, endLines, Rect(4) * 0.38);
 DrawFormattedText(window, double('按空格键继续'), 'center', Rect(4) * 0.68, textColor);
 Screen('Flip', window);
+    debugV3('capture',window,'round_break_end');
 WaitSecs(0.3);
 
 while true

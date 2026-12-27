@@ -2,6 +2,7 @@ function aborted = runBlockDriftCorrection( ...
     window, Rect, textColor, textSize, el, P_key, stageLabel, messageTag)
 
 aborted = false;
+if nargin<8, messageTag='DRIFT'; end
 
 lines = {
     ['接下来进入', stageLabel]
@@ -11,7 +12,7 @@ lines = {
     };
 
 aborted = showDriftPrompt( ...
-    window, Rect, textColor, textSize, lines, el, P_key);
+    window, Rect, textColor, textSize, lines, el, P_key, messageTag);
 
 if aborted
     return;
@@ -58,7 +59,7 @@ end
 
 
 function aborted = showDriftPrompt( ...
-    window, Rect, textColor, textSize, lines, el, P_key)
+    window, Rect, textColor, textSize, lines, el, P_key, messageTag)
 
 aborted = false;
 
@@ -90,6 +91,7 @@ DrawFormattedText( ...
     textColor);
 
 Screen('Flip', window);
+debugV3('capture',window,[messageTag '_drift_prompt']);
 WaitSecs(0.3);
 
 while true
@@ -113,7 +115,7 @@ while true
             Screen('Flip', window);
 
             aborted = showDriftPrompt( ...
-                window, Rect, textColor, textSize, lines, el, P_key);
+                window, Rect, textColor, textSize, lines, el, P_key, messageTag);
 
             return;
         end
