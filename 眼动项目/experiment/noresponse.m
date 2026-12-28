@@ -98,6 +98,9 @@ while i <= nRound
     crossCoords = [xcenter-armLen, xcenter+armLen, xcenter, xcenter;
                     ycenter, ycenter, ycenter-armLen, ycenter+armLen];
     Screen('DrawLines', window, crossCoords, 4, [0 0 0]);
+    Screen('TextSize', window, 35);
+    DrawFormattedText(window, double('请注视十字中心'), 'center', ycenter + 90, [0 0 0]);
+    Screen('TextSize', window, textSize);
     [VBLTimestamp, ~, ~, ~, ~] = Screen('Flip', window);
     Eyelink('Message', 'SYNCTIME_FIX');
     Eyelink('Message', sprintf('NORES_TRIAL_%d_FIX_ONSET', tid));
