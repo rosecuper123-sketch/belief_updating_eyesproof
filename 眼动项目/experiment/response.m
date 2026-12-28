@@ -84,6 +84,8 @@ while i <= nRound
 
     tid = global_trial_start + i - 1;
     
+    recordPath=debugV3('active');
+    if recordPath, samples=zeros(2048,5); end
     attempt=attempt+1;
     HideCursor;
     assert(Eyelink('StartRecording')==0,'EyeLink recording failed');
@@ -161,12 +163,22 @@ while i <= nRound
     
     ShowCursor('Arrow',window);
     startTime=VBLTimestamp;
-    [~,~,held]=GetMouse(window);
+    [mx,my,held]=GetMouse(window);
+    if recordPath
+        pathN=1;
+        samples(1,:)=[GetSecs-startTime mx my double(held(1)) double(any(held))];
+    end
     ready=~any(held);
     restart=false;
     clicked = false;
     while ~clicked
-        [x, y, buttons] = GetMouse;
+        [x, y, buttons] = GetMouse(window);
+        if recordPath
+            pollTime=GetSecs;
+            pathN=pathN+1;
+            if pathN>size(samples,1), samples(2*pathN,5)=0; end
+            samples(pathN,:)=[pollTime-startTime x y double(buttons(1)) double(any(buttons))];
+        end
         if ~any(buttons), ready=true; end
         if ready && any(buttons)
             if x >= betBtnX1 && x <= betBtnX2 && y >= betBtnY1 && y <= betBtnY2
@@ -288,6 +300,13 @@ while i <= nRound
     Eyelink('Message','TRIAL_RESULT 0');
     WaitSecs(.1);
     Eyelink('StopRecording');
+    if recordPath
+        mouse=struct('trial',tid,'block',block_index,'attempt',attempt, ...
+            'stimulus',startTime,'response',trialLog(i).response, ...
+            'rects',[betBtnX1 betBtnY1 betBtnX2 betBtnY2; noBetBtnX1 noBetBtnY1 noBetBtnX2 noBetBtnY2], ...
+            'samples',samples(1:pathN,:));
+        save(fullfile(plan.root,sprintf('mouse_T%03d.mat',tid)),'mouse','-v7');
+    end
     debugV3('meta',sprintf('complete T%d B%d attempt%d',tid,block_index,attempt));
     attempt=0;
     save(fullfile(plan.root,sprintf('S%02d_B%d.mat',plan.subject,block_index)),'trialLog','haveres','i');

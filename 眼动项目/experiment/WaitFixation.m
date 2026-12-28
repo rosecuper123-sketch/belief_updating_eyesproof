@@ -8,7 +8,7 @@ function [success, recalibrated] = WaitFixation(window, xcenter, ycenter, fixeye
 %   Visual feedback:
 %     - Black '+' when gaze is outside ROI
 %     - Black '+' when gaze enters ROI (real-time feedback)
-%     - Instruction text below the cross
+%     - Static cross without gaze-dependent text
 %
 %   During the loop:
 %     - 'P' key triggers Eyelink recalibration → Display PC reclaim → break (recalibrated=true)
@@ -109,24 +109,14 @@ function [success, recalibrated] = WaitFixation(window, xcenter, ycenter, fixeye
         end
         
         Screen('FillRect', window, [128 128 128]);
-        armLen = 26;
+        % Identical to baseline. Gaze state controls the timer only.
+        armLen = 35;
         crossCoords = [xcenter-armLen, xcenter+armLen, xcenter, xcenter;
                        ycenter, ycenter, ycenter-armLen, ycenter+armLen];
-        if in_roi
-            Screen('DrawLines', window, crossCoords, 4, [0 0 0]);
-            Screen('TextSize',window,22);
-             DrawFormattedText(window, double(sprintf('请保持注视')), ...
-             'center', ycenter + 100, [0 0 0]);
-        else
-            Screen('DrawLines', window, crossCoords, 4, [0 0 0]);
-            Screen('TextSize', window, 22);
-            DrawFormattedText(window, double('请注视屏幕中央的十字'), 'center', ycenter + 100, [0 0 0]);
-        end
-       
-        
+        Screen('DrawLines', window, crossCoords, 4, [0 0 0]);
         Screen('Flip', window);
-        debugV3('capture',window,sprintf('fixation_inROI%d',in_roi));
-        
+        debugV3('capture',window,'fixation_static');
+
         if in_roi
             if isnan(first), first=last; end
             if last-first >= 1000*fixation_duration

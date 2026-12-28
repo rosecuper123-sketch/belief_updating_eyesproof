@@ -245,7 +245,7 @@ def audit(session, asc=None, converter=None):
                 overlap=np.zeros(len(unique),dtype=bool)
                 selected_blinks=[(lo,hi) for e,lo,hi in blinks if e in (eye_name,eye_name[0]) and lo<y and hi>=x]
                 for lo,hi in selected_blinks: overlap|=(unique>=lo)&(unique<=hi)
-                segments.append(dict(trial=tid,block=b,phase=label,eye=eye_name,duration_ms=y-x,expected_samples=theoretical,observed_rows=len(tt),unique_samples=len(unique),coverage=len(unique)/theoretical,raw_pupil_valid=n_valid/theoretical,raw_gaze_valid=n_gaze/theoretical,missing_expected_samples=max(0,round(theoretical)-len(unique)),blink_onsets=sum(x<=lo<y for lo,hi in selected_blinks),blink_overlap_samples=int(overlap.sum()),unknown_invalid_pupil_samples=int((~pu[first_ix]&~overlap).sum()),duplicate_timestamps=len(tt)-len(unique),max_sample_gap_ms=float(np.max(np.diff(unique))) if len(unique)>1 else math.nan))
+                segments.append(dict(trial=tid,block=b,phase=label,eye=eye_name,duration_ms=y-x,expected_samples=theoretical,observed_rows=len(tt),unique_samples=len(unique),coverage=len(unique)/theoretical,raw_pupil_valid=n_valid/theoretical,raw_gaze_valid=n_gaze/theoretical,missing_expected_samples=max(0,round(theoretical)-len(unique)),blink_onsets=sum(x<=lo<y for lo,hi in selected_blinks),blink_overlap_samples=int(overlap.sum()),invalid_pupil_inside_blink=int((~pu[first_ix]&overlap).sum()),unknown_invalid_pupil_samples=int((~pu[first_ix]&~overlap).sum()),duplicate_timestamps=len(tt)-len(unique),max_sample_gap_ms=float(np.max(np.diff(unique))) if len(unique)>1 else math.nan))
             rr['edf_errors']=';'.join(errs); rr['edf_timing_flags']=';'.join(tmflags)
             if errs: fail(f'T{tid}: '+','.join(errs))
             if tmflags and not screenmode: fail(f'T{tid}: EDF/PTB timestamp duration mismatch: '+','.join(tmflags))
@@ -279,6 +279,23 @@ def audit(session, asc=None, converter=None):
             for suffix in (['confirm_bet0','confirm_bet1'] if b%2 else ['expect','feedback_bet0_win0','feedback_bet0_win1','feedback_bet1_win0','feedback_bet1_win1']):
                 if f'B{b}_{suffix}' not in names: warn(f'Uncaptured screenshot variant B{b}_{suffix}; check operator choices')
 
+    if 'fontName' in cfg or any(session.glob('mouse_T*.mat')):
+        for rr in rows:
+            tid=rr['trial']
+            try:
+                mouse=readmat(session/f'mouse_T{tid:03d}.mat')['mouse']
+                xy=np.asarray(mouse['samples'],dtype=float)
+                if xy.ndim!=2 or xy.shape[1]!=5 or len(xy)<2 or not np.isfinite(xy).all():
+                    raise ValueError('invalid trajectory')
+                dt=np.diff(xy[:,0]); x,y=xy[-1,1:3]
+                rect=mouse['rects'][0 if rr['choice']==1 else 1]
+                check(mouse['trial']==tid and mouse['block']==rr['block'] and mouse['attempt']==rr['attempt'],f'T{tid} mouse ID')
+                check(abs(mouse['stimulus']-rr['_log']['stimulus'])<1e-5 and abs(mouse['response']-rr['_log']['response'])<1e-5,f'T{tid} mouse timestamps')
+                check(xy[0,0]>=0 and np.all(dt>=0) and 0<=rr['rt_s']-xy[-1,0]<.05,f'T{tid} mouse RT/order')
+                check(xy[-1,4 if rr['block']%2==0 else 3]==1 and rect[0]<=x<=rect[2] and rect[1]<=y<=rect[3], f'T{tid} mouse endpoint')
+                rr.update(mouse_n=len(xy),mouse_first_ms=1000*xy[0,0],mouse_median_dt_ms=1000*np.median(dt),mouse_max_dt_ms=1000*max(dt),mouse_path_px=np.linalg.norm(np.diff(xy[:,1:3],axis=0),axis=1).sum())
+                if max(dt)>.05 or xy[0,0]>.05: warn(f'T{tid} mouse first sample or poll gap >50 ms')
+            except Exception as exc: fail(f'T{tid} mouse file invalid: {exc}')
     for rr in rows: rr.pop('_log',None)
     savecsv(session/'trial_audit.csv',rows); savecsv(session/'segment_audit.csv',segments); savecsv(session/'attempt_audit.csv',attempts)
     state='FAIL' if failures else ('INCOMPLETE (EDF NOT VERIFIED)' if not asc.exists() else 'REVIEW' if warnings else 'PASS')
@@ -290,6 +307,7 @@ def audit(session, asc=None, converter=None):
             p=session/name
             if p.exists(): z.write(p,name)
         for p in shot: z.write(p,'screenshots/'+p.name)
+        for p in session.glob('mouse_T*.mat'): z.write(p,p.name)
         for p in session.glob('S*_B*.mat'): z.write(p,p.name)
     print(state,session/'audit.md')
     return state

@@ -9,7 +9,7 @@ def synthetic(root):
     win[2:22]=[1]*14+[0]*6; win[24:44]=[1]*12+[0]*8; ex[2:22]=1; ex[24:44]=1
     plan=dict(counts=n,starts=starts,win=win,expect=ex,iti=iti,outcomeSeed=1,timingSeed=2,baseline=.6,feedback=2,simulated=0)
     savemat(root/'plan.mat',{'plan':plan})
-    savemat(root/'debug_config.mat',{'cfg':dict(profile='timing',sizeMode='quick',edfName='D1234567.edf')})
+    savemat(root/'debug_config.mat',{'cfg':dict(profile='timing',sizeMode='quick',fontName='SimSun',edfName='D1234567.edf')})
     savemat(root/'display.mat',{'frameInterval':1/60})
     (root/'D1234567.edf').write_bytes(b'synthetic only')
     data={'estimation':{**{f'point{k}':50 for k in range(1,5)},**{f'range{k}':[40,60] for k in range(1,5)}}}
@@ -29,6 +29,9 @@ def synthetic(root):
                 beh.append([choice,.5,w,score]); l.update(expect=post/1000,feedback=fb/1000,fbMiss=-1)
                 msg += [(post,f'RES_TRIAL_{tid}_EXPECTANCY_ONSET'),(fb,f'RES_TRIAL_{tid}_FB_ONSET_SCORE_{score}'),(fb,f'OUTCOME {w}'),(fb,f'DBG_SCORE {tid} {score} {total}'),(it,'FB_OFFSET')]
             end=it+1200; l.update(iti=it/1000,itiEnd=end/1000,itiMiss=-1); logs.append(l)
+            samples=np.zeros((51,5)); samples[:,0]=np.arange(51)*.01
+            samples[:,1]=np.linspace(500,300 if choice else 700,51); samples[:,2]=500; samples[-1,3:]=1
+            savemat(root/f'mouse_T{tid:03d}.mat',dict(mouse=dict(trial=tid,block=b,attempt=1,stimulus=stim/1000,response=resp/1000,rects=[[200,400,400,600],[600,400,800,600]],samples=samples)))
             msg += [(it,f'{prefix}_TRIAL_{tid}_ITI_ONSET'),(end,'ITI_OFFSET'),(end,'TRIAL_RESULT 0')]
             asc += [f'START {t-100} LEFT SAMPLES EVENTS','SAMPLES GAZE LEFT RATE 1000.00']
             asc.extend(f'MSG {ts} {m}' for ts,m in sorted(msg,key=lambda q:q[0]))
@@ -49,6 +52,10 @@ def main():
         assert audit(root)=='FAIL'
         asc.write_text(orig.replace('TRIAL_RESULT 0','TRIAL_RESULT 1',1))
         assert audit(root)=='FAIL'
+        asc.write_text(orig)
+        mouse=root/'mouse_T001.mat'; backup=mouse.read_bytes(); mouse.unlink()
+        assert audit(root)=='FAIL'
+        mouse.write_bytes(backup)
         asc.unlink(); assert audit(root).startswith('INCOMPLETE')
     print('Synthetic audit: PASS (complete session, injected choice mismatch, missing successful trial, missing ASC)')
 if __name__=='__main__': main()

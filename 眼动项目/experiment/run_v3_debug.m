@@ -1,14 +1,15 @@
-function session = run_v3_debug(profile, sizeMode)
+function session = run_v3_debug(profile, sizeMode, fontName)
 % Real EyeLink only. From the experiment directory:
 % session = run_v3_debug('screens','quick');  % visual inspection
 % session = run_v3_debug('timing','full');    % formal 140-trial timing test
+if nargin<3, fontName='SimSun'; end
 if nargin<1, profile='screens'; end
 if nargin<2, sizeMode='quick'; end
 assert(any(strcmp(profile,{'screens','timing'})),'profile: screens or timing');
 assert(any(strcmp(sizeMode,{'quick','full'})),'sizeMode: quick or full');
 here=fileparts(mfilename('fullpath'));
 old=pwd; cd(here); cwdCleanup=onCleanup(@()cd(old)); %#ok<NASGU>
-cfg=debugV3('init',profile,sizeMode);
+cfg=debugV3('init',profile,sizeMode,fontName);
 session=cfg.session;
 fprintf('REAL EyeLink diagnostic: %s\nOutput: %s\n',profile,session);
 guard=onCleanup(@()debugV3('finish')); %#ok<NASGU>

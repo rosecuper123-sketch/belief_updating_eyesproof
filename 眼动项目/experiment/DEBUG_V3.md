@@ -1,3 +1,11 @@
+## 第二轮真机测试（v3.2 调试分支）
+
+先运行 `folder=probe_fonts_v3();`。不用连接 EyeLink，按空格切换三种字体，保存 PNG 与 fonts.txt。请对照实屏和 PNG，查看缺笔、换行、方框、字体回退。然后运行 `session=run_v3_debug('screens','quick','Microsoft YaHei');`，第三参数按实测结果替换，省略默认 SimSun。对比正常后用同字体跑 timing。核对完整指导语有无越界。
+
+注视检测和基线均为相同静态十字。请在开始前口头说明“看到十字时请看中央，保持自然眨眼，不用刻意忍住。如有不适，请告诉主试。”没有新增眨眼惩罚或重试。segment_audit.csv 中 invalid_pupil_inside_blink 表示同眼设备标记内实际记录的无效瞳孔点，unknown_invalid_pupil_samples 表示标记外无效点，缺少时间戳的点另计。不要把设备标记等同于生理真值。
+
+完成试次在 StopRecording 后分别保存 mouse_Txxx.mat，附 trial、block、attempt、stimulus、response、rects（投币和不投币矩形）。samples 每行依次为相对决策 Flip 的秒数、x、y、左键、任意键状态（鼠标），原点在屏幕左上，单位为像素。第一点是实际读数，不补造零时刻，重试废弃轨迹不保存。沿用原有轮询与点击规则，分析用 timing。trial_audit.csv 检查轨迹时间、终点、采样间隔和路径长度。反馈包包含轨迹 MAT。此版本未在真机验证。
+
 # V3.1 EyeLink 真机调试专用说明
 
 基于 `eyelink-v3` 的采集代码（ba3449f34c40987426bef50c6f8a41b239c7256e）。本分支仅用于主试/实验员测试，不用于正式被试数据采集；正式分支不改动。保留真实 EyeLink、PTB 同步测试、概率提示、奖励规则、鼠标、校准、现有刺激和阶段时序。quick 只减少试次数，仍保留每 20 次固定中奖数量、两轮中段各 30 秒休息及轮间 90 秒休息。两个种子与计划每次独立保存。

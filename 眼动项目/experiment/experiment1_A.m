@@ -100,7 +100,12 @@ try
     % 创建PTB窗口（中性灰背景，恒定亮度）
     [window, Rect] = PsychImaging('OpenWindow', 0, [128 128 128]); % 灰色背景
     KbName('UnifyKeyNames'); % 使键盘名称统一跨不同操作系统
-    Screen('TextFont', window, 'Simsun');
+    if dbg.active
+        Screen('TextFont',window,dbg.fontName);
+        debugV3('meta',sprintf('requested=%s resolved=%s renderer=%g',dbg.fontName,Screen('TextFont',window),Screen('Preference','TextRenderer')));
+    else
+        Screen('TextFont',window,'Simsun');
+    end
     
     % ======== EyeLink 初始化（解决校准闪退） ========
     el = EyelinkInitDefaults(window);

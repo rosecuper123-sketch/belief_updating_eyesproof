@@ -24,7 +24,7 @@ switch action
         end
         cfg=struct('active',true,'session',session,'profile',varargin{1}, ...
             'sizeMode',varargin{2},'edfName',['D' upper(uuid(1:7)) '.edf'], ...
-            'seeds',seeds);
+            'seeds',seeds,'fontName',varargin{3});
         seen={};
         out=cfg;
         save(fullfile(session,'debug_config.mat'),'cfg');
