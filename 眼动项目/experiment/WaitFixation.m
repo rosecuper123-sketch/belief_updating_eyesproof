@@ -8,7 +8,7 @@ function [success, recalibrated] = WaitFixation(window, xcenter, ycenter, fixeye
 %   Visual feedback:
 %     - Black '+' when gaze is outside ROI
 %     - Black '+' when gaze enters ROI (real-time feedback)
-%     - Static cross without gaze-dependent text
+%     - Static cross and instruction, independent of gaze state
 %
 %   During the loop:
 %     - 'P' key triggers Eyelink recalibration → Display PC reclaim → break (recalibrated=true)
@@ -109,11 +109,14 @@ function [success, recalibrated] = WaitFixation(window, xcenter, ycenter, fixeye
         end
         
         Screen('FillRect', window, [128 128 128]);
-        % Identical to baseline. Gaze state controls the timer only.
+        % Identical to baseline, including the static instruction. Gaze state controls the timer only.
         armLen = 35;
         crossCoords = [xcenter-armLen, xcenter+armLen, xcenter, xcenter;
                        ycenter, ycenter, ycenter-armLen, ycenter+armLen];
         Screen('DrawLines', window, crossCoords, 4, [0 0 0]);
+        Screen('TextSize', window, 35);
+        DrawFormattedText(window, double('请注视十字中心'), 'center', ycenter + 90, [0 0 0]);
+        Screen('TextSize', window, oldTextSize);
         Screen('Flip', window);
         debugV3('capture',window,'fixation_static');
 
