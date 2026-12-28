@@ -42,8 +42,7 @@ while true
         elseif keyCode(KbName('ESCAPE'))
             Screen('Close', PicTexture);
             sca;
-            if debugV3('active'), error('Experiment:UserAbort','ESC'); end
-            return;
+            error('Experiment:UserAbort','ESC');
         elseif keyCode(P_key)
             EyelinkDoTrackerSetup(el);
             KbWait;
@@ -84,7 +83,7 @@ while i <= nRound
 
     tid = global_trial_start + i - 1;
     
-    recordPath=debugV3('active');
+    recordPath=true; % V3.3: every successful choice, including formal runs
     if recordPath, samples=zeros(2048,5); end
     attempt=attempt+1;
     HideCursor;
@@ -182,16 +181,17 @@ while i <= nRound
             if pathN>size(samples,1), samples(2*pathN,5)=0; end
             samples(pathN,:)=[pollTime-startTime x y double(buttons(1)) double(any(buttons))];
         end
-        if ~any(buttons), ready=true; end
-        if ready && any(buttons)
+        pressed=ready && buttons(1);
+        ready=~any(buttons); % release before each new click, including after clicks outside
+        if pressed
             if x >= betBtnX1 && x <= betBtnX2 && y >= betBtnY1 && y <= betBtnY2
                 haveres(i, 1) = 1;
-                haveres(i, 2) = GetSecs - startTime;
+                haveres(i, 2) = pollTime - startTime;
                 clicked = true;
                 Eyelink('Message', 'RESPONSE_MADE');
             elseif x >= noBetBtnX1 && x <= noBetBtnX2 && y >= noBetBtnY1 && y <= noBetBtnY2
                 haveres(i, 1) = 0;
-                haveres(i, 2) = GetSecs - startTime;
+                haveres(i, 2) = pollTime - startTime;
                 clicked = true;
                 Eyelink('Message', 'RESPONSE_MADE');
             end
@@ -215,7 +215,7 @@ while i <= nRound
     trialLog(i).id=tid;
     trialLog(i).attempt=attempt;
     trialLog(i).response=startTime+haveres(i,2);
-    if debugV3('active'), Eyelink('Message',sprintf('DBG_CHOICE %d %d',tid,haveres(i,1))); end
+    Eyelink('Message',sprintf('DBG_CHOICE %d %d',tid,haveres(i,1)));
     opponentChoice = opponentActions(i);
     haveres(i, 3) = opponentChoice;
 
@@ -274,7 +274,7 @@ while i <= nRound
     Eyelink('Message', sprintf('RES_TRIAL_%d_FB_ONSET_SCORE_%d', tid, score));
     Eyelink('Message',sprintf('OUTCOME %d',opponentChoice));
     deadline=VBLTimestamp+plan.feedback-frame/2;
-    if debugV3('active'), Eyelink('Message',sprintf('DBG_SCORE %d %d %d',tid,score,totalScore)); end
+    Eyelink('Message',sprintf('DBG_SCORE %d %d %d',tid,score,totalScore));
     debugV3('capture',window,sprintf('B%d_feedback_bet%d_win%d',block_index,haveres(i,1),opponentChoice));
     save(fullfile(plan.root,sprintf('S%02d_B%d.mat',plan.subject,block_index)),'trialLog','haveres','totalScore','i');
     
@@ -299,7 +299,11 @@ while i <= nRound
             'stimulus',startTime,'response',trialLog(i).response, ...
             'rects',[betBtnX1 betBtnY1 betBtnX2 betBtnY2; noBetBtnX1 noBetBtnY1 noBetBtnX2 noBetBtnY2], ...
             'samples',samples(1:pathN,:));
-        save(fullfile(plan.root,sprintf('mouse_T%03d.mat',tid)),'mouse','-v7');
+        dest=fullfile(plan.root,sprintf('mouse_T%03d.mat',tid));
+        assert(~exist(dest,'file'),'Mouse file already exists');
+        tmp=[tempname(plan.root) '.mat'];
+        save(tmp,'mouse','-v7');
+        assert(movefile(tmp,dest),'Mouse file write failed');
     end
     debugV3('meta',sprintf('complete T%d B%d attempt%d',tid,block_index,attempt));
     attempt=0;
@@ -326,8 +330,7 @@ while true
             break;
         elseif keyCode(KbName('ESCAPE'))
             sca;
-            if debugV3('active'), error('Experiment:UserAbort','ESC'); end
-            return;
+            error('Experiment:UserAbort','ESC');
         elseif keyCode(P_key)
             EyelinkDoTrackerSetup(el);
             KbWait;

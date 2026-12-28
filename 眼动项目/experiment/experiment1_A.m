@@ -62,6 +62,7 @@ try
     % 统一读取带数字编号的眼动线框老虎机图片
     % ==========================================
     % 使用元胞数组精准定义你要求的文件名
+    assert(~isempty(regexp(data{1},'^[0-9]{1,7}$','once')),'Use 1-7 digits for subject number');
     subject = str2double(data{1});
     assert(subject>=0 && subject==floor(subject) && subject<1e7);
     root = fullfile(pwd,'v3_local');
@@ -75,11 +76,22 @@ try
         plan=debugV3('plan', buildPlanV3(root,subject,dbg.seeds));
         eyeDataDir=root; behavDataDir=root;
     else
+        % Keep the shared plan registry for duplicate checks, isolate trial files.
+        sessionDir=fullfile(root,sprintf('S%02d',subject));
+        assert(~exist(sessionDir,'dir'),'Subject session already exists');
         plan = buildPlanV3(root,subject);
+        root=sessionDir;
+        assert(mkdir(root),'Cannot create subject directory');
+        cfg=struct('active',false,'session',root,'profile','formal','sizeMode','full', ...
+            'edfName',sprintf('S%02d.edf',subject),'fontName','Simsun');
+        save(fullfile(root,'debug_config.mat'),'cfg');
+        debugV3('formal',cfg);
+        fprintf('Formal session: %s\n',root);
     end
     plan.root = root;
     plan.simulated=logical(dummymode);
-    if dbg.active, save(fullfile(root,'plan.mat'),'plan'); end
+    plan.acquisitionVersion='3.3';
+    save(fullfile(root,'plan.mat'),'plan');
     round1=plan.counts(2);
     round2=plan.counts(4);
     imageFiles = {'1.3.png', '2.3.png', '3.3.png', '4.3.png', '5.3.png','6.3.png'};
@@ -126,41 +138,13 @@ try
         sca;
         error('Eyelink Init failed');
     end
-    if dbg.active
-        debugV3('command', 'sample_rate = 1000');
-    else
-        Eyelink('Command', 'sample_rate = 1000');
-    end
-    if dbg.active
-        debugV3('command', 'file_event_filter = LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT');
-    else
-        Eyelink('Command', 'file_event_filter = LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT');
-    end
-    if dbg.active
-        debugV3('command', 'file_sample_data  = LEFT,RIGHT,GAZE,HREF,AREA,GAZERES,STATUS,INPUT,PUPIL');
-    else
-        Eyelink('Command', 'file_sample_data  = LEFT,RIGHT,GAZE,HREF,AREA,GAZERES,STATUS,INPUT,PUPIL');
-    end
-    if dbg.active
-        debugV3('command', 'link_event_filter = LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT');
-    else
-        Eyelink('Command', 'link_event_filter = LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT');
-    end
-    if dbg.active
-        debugV3('command', 'link_sample_data  = LEFT,RIGHT,GAZE,GAZERES,AREA,STATUS,INPUT,PUPIL');
-    else
-        Eyelink('Command', 'link_sample_data  = LEFT,RIGHT,GAZE,GAZERES,AREA,STATUS,INPUT,PUPIL');
-    end
-    if dbg.active
-        debugV3('command', 'recording_parse_type = GAZE');
-    else
-        Eyelink('Command', 'recording_parse_type = GAZE');
-    end
-    if dbg.active
-        debugV3('command', 'heuristic_filter = 1');
-    else
-        Eyelink('Command', 'heuristic_filter = 1');
-    end
+    debugV3('command', 'sample_rate = 1000');
+    debugV3('command', 'file_event_filter = LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT');
+    debugV3('command', 'file_sample_data  = LEFT,RIGHT,GAZE,HREF,AREA,GAZERES,STATUS,INPUT,PUPIL');
+    debugV3('command', 'link_event_filter = LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT');
+    debugV3('command', 'link_sample_data  = LEFT,RIGHT,GAZE,GAZERES,AREA,STATUS,INPUT,PUPIL');
+    debugV3('command', 'recording_parse_type = GAZE');
+    debugV3('command', 'heuristic_filter = 1');
     openStatus = Eyelink('Openfile', edfFile);
     if openStatus ~= 0
         sca;
@@ -173,11 +157,9 @@ try
     [screenX, screenY] = Screen('WindowSize', window);
     [xcenter, ycenter] = WindowCenter(window);
 
-    if dbg.active
-        frameInterval=Screen('GetFlipInterval',window);
-        debugV3('meta',sprintf('screen=%dx%d; IFI=%.9f s; MATLAB=%s; computer=%s',screenX,screenY,frameInterval,version,computer));
-        save(fullfile(root,'display.mat'),'screenX','screenY','Rect','frameInterval');
-    end
+    frameInterval=Screen('GetFlipInterval',window);
+    debugV3('meta',sprintf('screen=%dx%d; IFI=%.9f s; MATLAB=%s; computer=%s',screenX,screenY,frameInterval,version,computer));
+    save(fullfile(root,'display.mat'),'screenX','screenY','Rect','frameInterval');
     textSize = 45;     % 1080p 优化
     
     fixeyelength = round(screenY * 0.12);    % 中央注视区直径（~12%屏高 ≈ 2.6°视角，放宽以兼容校准偏差）
@@ -213,8 +195,7 @@ try
                 break;
             elseif keyCode(KbName('ESCAPE'))
                 sca;
-                if dbg.active, error('Experiment:UserAbort','ESC'); end
-                return;
+                error('Experiment:UserAbort','ESC');
             elseif keyCode(P_key)
                 EyelinkDoTrackerSetup(el);
                 KbWait;
@@ -344,8 +325,7 @@ try
                 break;
             elseif keyCode(KbName('ESCAPE'))
                 sca;
-                if dbg.active, error('Experiment:UserAbort','ESC'); end
-                return;
+                error('Experiment:UserAbort','ESC');
             elseif keyCode(P_key)
                 EyelinkDoTrackerSetup(el);
                 KbWait;
@@ -678,8 +658,7 @@ try
                 break;
             elseif keyCode(KbName('ESCAPE'))
                 sca;
-                if dbg.active, error('Experiment:UserAbort','ESC'); end
-                return;
+                error('Experiment:UserAbort','ESC');
             elseif keyCode(P_key)
                 EyelinkDoTrackerSetup(el);
                 KbWait;
@@ -879,7 +858,13 @@ try
     if ~exist(behavDataDir, 'dir'), mkdir(behavDataDir); end
     % ===================================
 
-    if dbg.active, save(fullfile(root,'behavior.mat'),'estimation','nores1','haveres1','totalScore1','nores2','haveres2','totalScore2','plan','log1','log2','log3','log4'); end
+    mouseTrials=cell(1,sum(plan.counts));
+    for mt=1:numel(mouseTrials)
+        loaded=load(fullfile(root,sprintf('mouse_T%03d.mat',mt)),'mouse');
+        assert(loaded.mouse.trial==mt,'Mouse trial mismatch');
+        mouseTrials{mt}=loaded.mouse;
+    end
+    save(fullfile(root,'behavior.mat'),'mouseTrials','estimation','nores1','haveres1','totalScore1','nores2','haveres2','totalScore2','plan','log1','log2','log3','log4','-v7');
     % ======== EyeLink 关闭与数据回传 ========
     Eyelink('CloseFile');
     WaitSecs(2);
@@ -914,10 +899,11 @@ try
     age=data{3};
     handedness=data{4};
     datafile=['EXp_sub' subjectNumber '_' gender '_' age '_' handedness];
-    if dbg.active
-        debugV3('meta',sprintf('transferSuccess=%d',transferSuccess));
-    else
-        save(fullfile(behavDataDir, [datafile '.mat']), 'estimation','nores1','haveres1','totalScore1','nores2','haveres2','totalScore2','plan','log1','log2','log3','log4');
+    debugV3('meta',sprintf('transferSuccess=%d',transferSuccess));
+    if ~dbg.active
+        assert(copyfile(fullfile(root,'behavior.mat'),fullfile(behavDataDir,[datafile '.mat'])),'Behavior backup failed');
+        debugV3('meta','BEHAVIOR_SAVED');
+        debugV3('finish');
     end
     %save(fullfile(behavDataDir, [datafile '.mat']),"haveres2");
 catch ME
@@ -944,6 +930,9 @@ catch ME
     end
     Eyelink('ShutDown');
     sca;
+    if ~dbg.active && exist('sessionDir','var')
+        debugV3('meta',['RUN_FAILED: ' ME.message]); debugV3('finish');
+    end
     rethrow(ME);
 end
 

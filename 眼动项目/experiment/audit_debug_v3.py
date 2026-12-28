@@ -30,14 +30,22 @@ def parse_asc(path):
         for line in f:
             a=line.split()
             if not a: continue
-            if a[0]=='SAMPLES':
+            if a[0]=='SAMPLES' and recording is not None:
+                if 'GAZE' not in a or 'RATE' not in a or a[-1]=='RATE' or fnum(a[a.index('RATE')+1])!=1000:
+                    counts['bad_header']+=1
                 eyes=[e for e in ('LEFT','RIGHT') if e in a]
                 modes.update(eyes)
                 if 'RATE' in a and a.index('RATE')+1<len(a): rate=fnum(a[a.index('RATE')+1])
             elif a[0]=='START' and len(a)>1:
-                recording={'start':fnum(a[1]),'end':None}; recs.append(recording); current=None
+                eyes=[]; recording={'start':fnum(a[1]),'end':None,'offset':len(ts)}; recs.append(recording); current=None
             elif a[0]=='END' and len(a)>1:
-                if recording is not None: recording['end']=fnum(a[1])
+                if recording is None: counts['orphan_end']+=1
+                else:
+                    recording['end']=fnum(a[1])
+                    first=recording['offset']
+                    if not eyes or len(ts)==first: counts['empty_recording']+=1
+                    elif ts[first]!=recording['start'] or ts[-1]!=recording['end']-1 or np.any(np.diff(ts[first:])!=1):
+                        counts['noncontiguous']+=1
                 recording=None; current=None
             elif a[0]=='MSG' and len(a)>2:
                 t=fnum(a[1]); m=' '.join(a[2:])
@@ -50,12 +58,17 @@ def parse_asc(path):
             elif a[0] in ('SBLINK','EFIX','ESACC'):
                 counts[a[0]]+=1
             elif re.fullmatch(r'\d+(?:\.\d+)?',a[0]):
+                if recording is None:
+                    counts['outside_numeric_ignored']+=1
+                    continue
                 t=fnum(a[0]); row=[math.nan]*6
                 if not eyes or len(a)<1+3*len(eyes): counts['unparsed_samples']+=1
                 else:
                     for j,e in enumerate(eyes):
                         k=0 if e=='LEFT' else 3
-                        row[k:k+3]=[fnum(v) for v in a[1+3*j:4+3*j]]
+                        fields=a[1+3*j:4+3*j]
+                        if any(x!='.' and not math.isfinite(fnum(x)) for x in fields): counts['unparsed_samples']+=1
+                        row[k:k+3]=[fnum(v) for v in fields]
                 ts.append(t); values.append(row)
     t=np.array(ts); v=np.array(values,dtype=float).reshape(-1,6)
     return trials,recs,t,v,blink,rate,counts,modes
@@ -75,6 +88,12 @@ def audit(session, asc=None, converter=None):
     cfg=readmat(session/'debug_config.mat')['cfg']
     profile=cfg['profile']; edf=session/cfg['edfName']
     plan=readmat(session/'plan.mat')['plan']
+    formal=profile=='formal'
+    modern=plan.get('acquisitionVersion')=='3.3' or formal
+    if formal:
+        check(cfg['sizeMode']=='full','Formal sessions require full plan')
+        check(cfg['edfName']==f"S{int(plan['subject']):02d}.edf",'Subject/EDF mismatch')
+        if not edf.exists(): edf=session.parent.parent/'eyedata'/cfg['edfName']
     n=arr(plan['counts']).astype(int); starts=arr(plan['starts']).astype(int)
     expected=44 if cfg['sizeMode']=='quick' else 140
     check(np.array_equal(n,[2,20,2,20] if expected==44 else [10,40,10,80]),'Unexpected trial counts')
@@ -107,6 +126,11 @@ def audit(session, asc=None, converter=None):
             except Exception as e: warn(f'Cannot read checkpoint {checkpoint.name}: {e}')
     if mat.exists():
         m=readmat(mat)
+        if modern:
+            bundle=records(m.get('mouseTrials',[]))
+            check(len(bundle)==expected,'Incomplete mouseTrials in behavior.mat')
+            for key in ('subject','timingSeed','outcomeSeed','win','iti','expect','counts','starts'):
+                check(np.array_equal(m['plan'][key],plan[key],equal_nan=True),f'behavior/plan mismatch: {key}')
         pairs=[('nores1','log1'),('haveres1','log2'),('nores2','log3'),('haveres2','log4')]
         for k in range(1,5):
             e=m.get('estimation',{}); point=fnum(e.get('point'+str(k))); bounds=arr(e.get('range'+str(k),[]))
@@ -162,7 +186,10 @@ def audit(session, asc=None, converter=None):
         check(len(t)>0,'ASC missing sample rows'); check(len(tr)>0,'ASC missing TRIALID markers')
         check(rate==1000,'ASC sampling-rate header not 1000 Hz (or absent)')
         check(counts['unparsed_samples']==0,'ASC sample layout missing/unsupported')
-        check(np.all(np.diff(t)>=0),'ASC sample timestamps out of order')
+        check(not any(counts[k] for k in ('bad_header','empty_recording','orphan_end')), 'Invalid ASC block/header')
+        check(len(tr)==len(recs) and len({id(x['recording']) for x in tr if x['recording'] is not None})==len(recs),'Expected one trial attempt per recording')
+        if counts['noncontiguous']: warn(f"Review {counts['noncontiguous']} recordings with timing gaps or boundary discrepancies")
+        check(np.all(np.diff(t)>0),'ASC sample timestamps out of order')
         if len(t): notes.append(f'ASC samples={len(t)}, START/END recordings={len(recs)}, eyes={sorted(modes)}, header rate={rate}, events={dict(counts)}')
         check(all(r['end'] is not None for r in recs),'Unclosed recording interval')
         successes={}; seen=Counter()
@@ -279,7 +306,12 @@ def audit(session, asc=None, converter=None):
             for suffix in (['confirm_bet0','confirm_bet1'] if b%2 else ['expect','feedback_bet0_win0','feedback_bet0_win1','feedback_bet1_win0','feedback_bet1_win1']):
                 if f'B{b}_{suffix}' not in names: warn(f'Uncaptured screenshot variant B{b}_{suffix}; check operator choices')
 
-    if 'fontName' in cfg or any(session.glob('mouse_T*.mat')):
+    display=readmat(session/'display.mat') if (session/'display.mat').exists() else {}
+    if not {'screenX','screenY'}<=display.keys(): display=None
+    paths=[]
+    if modern or 'fontName' in cfg or any(session.glob('mouse_T*.mat')):
+        if modern:
+            check({p.name for p in session.glob('mouse_T*.mat')}=={f'mouse_T{i:03d}.mat' for i in range(1,expected+1)},'Mouse file set mismatch')
         for rr in rows:
             tid=rr['trial']
             try:
@@ -288,22 +320,50 @@ def audit(session, asc=None, converter=None):
                 if xy.ndim!=2 or xy.shape[1]!=5 or len(xy)<2 or not np.isfinite(xy).all():
                     raise ValueError('invalid trajectory')
                 dt=np.diff(xy[:,0]); x,y=xy[-1,1:3]
+                if modern:
+                    check(np.all(np.isin(xy[:,3:],[0,1])) and np.all(xy[:,3]<=xy[:,4]),f'T{tid} button encoding')
+                    check(xy[-1,3]==1 and xy[-2,4]==0,f'T{tid} expected new left click')
+                    check(abs(rr['rt_s']-xy[-1,0])<1e-6,f'T{tid} mouse final sample vs RT')
+                    if tid<=len(bundle):
+                        check(all(np.array_equal(mouse[k],bundle[tid-1][k]) for k in ('trial','block','attempt','stimulus','response','rects','samples')),f'T{tid} mouseTrials mismatch')
                 rect=mouse['rects'][0 if rr['choice']==1 else 1]
                 check(mouse['trial']==tid and mouse['block']==rr['block'] and mouse['attempt']==rr['attempt'],f'T{tid} mouse ID')
                 check(abs(mouse['stimulus']-rr['_log']['stimulus'])<1e-5 and abs(mouse['response']-rr['_log']['response'])<1e-5,f'T{tid} mouse timestamps')
                 check(xy[0,0]>=0 and np.all(dt>=0) and 0<=rr['rt_s']-xy[-1,0]<.05,f'T{tid} mouse RT/order')
                 check(xy[-1,4 if rr['block']%2==0 else 3]==1 and rect[0]<=x<=rect[2] and rect[1]<=y<=rect[3], f'T{tid} mouse endpoint')
                 rr.update(mouse_n=len(xy),mouse_first_ms=1000*xy[0,0],mouse_median_dt_ms=1000*np.median(dt),mouse_max_dt_ms=1000*max(dt),mouse_path_px=np.linalg.norm(np.diff(xy[:,1:3],axis=0),axis=1).sum())
+                paths.append((tid,xy,mouse['rects']))
+                if display is not None:
+                    size=np.array([display['screenX'],display['screenY']])
+                    rr['mouse_start_offset_px']=np.linalg.norm(xy[0,1:3]-size/2)
+                    if rr['mouse_start_offset_px']>30: warn(f'T{tid} start offset >30 px')
+                    if np.any((xy[:,1:3]<0)|(xy[:,1:3]>=size)): warn(f'T{tid} cursor outside screen')
                 if max(dt)>.05 or xy[0,0]>.05: warn(f'T{tid} mouse first sample or poll gap >50 ms')
             except Exception as exc: fail(f'T{tid} mouse file invalid: {exc}')
+    if paths:
+        notes.append(f'Mouse trajectories read: {len(paths)}/{expected}, samples={sum(len(x) for _,x,_ in paths)}')
+        # Standalone SVG, one panel per trial. No plotting dependency.
+        if display is not None:
+            width,height=display['screenX'],display['screenY']
+            svg=[f'<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="{220*((expected+3)//4)}">']
+            for tid,xy,rects in paths:
+                points=' '.join(f'{x:.1f},{y:.1f}' for x,y in xy[:,1:3])
+                svg.append(f'<g transform="translate({320*((tid-1)%4)} {220*((tid-1)//4)})"><text x="8" y="18">T{tid:03}</text><svg y="23" width="316" height="194" viewBox="0 0 {width} {height}"><rect width="100%" height="100%" fill="#f4f5f6"/>')
+                for x,y,u,w in rects:
+                    svg.append(f'<rect x="{x}" y="{y}" width="{u-x}" height="{w-y}" stroke="#555" stroke-width="5" fill="none"/>')
+                svg.append(f'<polyline points="{points}" fill="none" stroke="#2255aa" stroke-width="7"/>')
+                for i,color in [(0,'green'),(-1,'red')]:
+                    svg.append(f'<circle cx="{xy[i,1]}" cy="{xy[i,2]}" r="20" fill="{color}"/>')
+                svg.append('</svg></g>')
+            (session/'mouse_preview.svg').write_text(''.join(svg)+'</svg>',encoding='utf-8')
     for rr in rows: rr.pop('_log',None)
     savecsv(session/'trial_audit.csv',rows); savecsv(session/'segment_audit.csv',segments); savecsv(session/'attempt_audit.csv',attempts)
     state='FAIL' if failures else ('INCOMPLETE (EDF NOT VERIFIED)' if not asc.exists() else 'REVIEW' if warnings else 'PASS')
     if screenmode and state=='PASS': state='VISUAL ONLY'
-    report=['# V3 real-device diagnostic','',f'**{state}**','',*['- '+x for x in notes], '', '## Failures', *(['- '+x for x in failures] or ['None']), '', '## Warnings', *(['- '+x for x in warnings] or ['None']), '', '## Interpretation','- Screen capture is front-buffer readback, not physical display photometry; cursor/Host PC calibration may not appear.','- Timing profile tolerance = max(25 ms, two display frames); this is a commissioning check, not proof of hardware photon onset.','- Raw pupil availability is positive finite pupil samples / theoretical timestamps; recorded blink overlap comes from device events. Unknown invalid samples are not automatically blinks; no interpolation is run here.','- Review segment_audit.csv and all screenshots; absence of flags does not establish physiological validity.']
+    report=['# V3.3 acquisition audit','',f'**{state}**','',*['- '+x for x in notes], '', '## Failures', *(['- '+x for x in failures] or ['None']), '', '## Warnings', *(['- '+x for x in warnings] or ['None']), '', '## Interpretation','- Screen capture is front-buffer readback, not physical display photometry; cursor/Host PC calibration may not appear.','- Timing profile tolerance = max(25 ms, two display frames); this is a commissioning check, not proof of hardware photon onset.','- Raw pupil availability is positive finite pupil samples / theoretical timestamps; recorded blink overlap comes from device events. Unknown invalid samples are not automatically blinks; no interpolation is run here.','- Review segment_audit.csv and all screenshots; absence of flags does not establish physiological validity.']
     (session/'audit.md').write_text('\n'.join(report)+'\n',encoding='utf-8')
     with zipfile.ZipFile(session/'debug_feedback.zip','w',zipfile.ZIP_DEFLATED) as z:
-        for name in ('audit.md','trial_audit.csv','segment_audit.csv','attempt_audit.csv','diagnostic.log','matlab_console.txt','edf2asc.log','debug_config.mat','display.mat','plan.mat','behavior.mat'):
+        for name in ('audit.md','mouse_preview.svg','trial_audit.csv','segment_audit.csv','attempt_audit.csv','diagnostic.log','matlab_console.txt','edf2asc.log','debug_config.mat','display.mat','plan.mat','behavior.mat'):
             p=session/name
             if p.exists(): z.write(p,name)
         for p in shot: z.write(p,'screenshots/'+p.name)

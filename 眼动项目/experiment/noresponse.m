@@ -42,8 +42,7 @@ while true
         elseif keyCode(KbName('ESCAPE'))
             Screen('Close', PicTexture);
             sca;
-            if debugV3('active'), error('Experiment:UserAbort','ESC'); end
-            return;
+            error('Experiment:UserAbort','ESC');
         elseif keyCode(P_key)  % 实验员按P键重新校准
             EyelinkDoTrackerSetup(el);
             KbWait;
@@ -61,7 +60,7 @@ i = 1;
 while i <= nRound
     tid = global_trial_start + i - 1;
     
-    recordPath=debugV3('active');
+    recordPath=true; % V3.3: every successful choice, including formal runs
     if recordPath, samples=zeros(2048,5); end
     attempt=attempt+1;
     HideCursor;
@@ -167,18 +166,19 @@ while i <= nRound
             if pathN>size(samples,1), samples(2*pathN,5)=0; end
             samples(pathN,:)=[pollTime-startTime x y double(buttons(1)) double(any(buttons))];
         end
-        if ~any(buttons), ready=true; end
-        if ready && buttons(1)
+        pressed=ready && buttons(1);
+        ready=~any(buttons); % release before each new click, including after clicks outside
+        if pressed
             if x >= betBtnX1 && x <= betBtnX2 && y >= betBtnY1 && y <= betBtnY2
                 HideCursor;
                 nores(i, 1) = 1;
-                nores(i, 2) = GetSecs - startTime;
+                nores(i, 2) = pollTime - startTime;
                 clicked = true;
                 Eyelink('Message', 'RESPONSE_MADE');
             elseif x >= noBetBtnX1 && x <= noBetBtnX2 && y >= noBetBtnY1 && y <= noBetBtnY2
                 HideCursor;
                 nores(i, 1) = 0;
-                nores(i, 2) = GetSecs - startTime;
+                nores(i, 2) = pollTime - startTime;
                 clicked = true;
                 Eyelink('Message', 'RESPONSE_MADE');
             end
@@ -203,7 +203,7 @@ while i <= nRound
     trialLog(i).id=tid;
     trialLog(i).attempt=attempt;
     trialLog(i).response=startTime+nores(i,2);
-    if debugV3('active'), Eyelink('Message',sprintf('DBG_CHOICE %d %d',tid,nores(i,1))); end
+    Eyelink('Message',sprintf('DBG_CHOICE %d %d',tid,nores(i,1)));
     if nores(i, 1) == 1
         DrawFormattedText(window, double('你选择了投币'), 'center', Rect(4) * 0.4, textColor);
     else
@@ -240,7 +240,11 @@ while i <= nRound
             'stimulus',startTime,'response',trialLog(i).response, ...
             'rects',[betBtnX1 betBtnY1 betBtnX2 betBtnY2; noBetBtnX1 noBetBtnY1 noBetBtnX2 noBetBtnY2], ...
             'samples',samples(1:pathN,:));
-        save(fullfile(plan.root,sprintf('mouse_T%03d.mat',tid)),'mouse','-v7');
+        dest=fullfile(plan.root,sprintf('mouse_T%03d.mat',tid));
+        assert(~exist(dest,'file'),'Mouse file already exists');
+        tmp=[tempname(plan.root) '.mat'];
+        save(tmp,'mouse','-v7');
+        assert(movefile(tmp,dest),'Mouse file write failed');
     end
     debugV3('meta',sprintf('complete T%d B%d attempt%d',tid,block_index,attempt));
     attempt=0;

@@ -4,13 +4,18 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from scipy.io import savemat
 from audit_debug_v3 import audit
-def synthetic(root):
+def synthetic(root,full=False):
     n=[2,20,2,20]; starts=[1,3,23,25]; N=44; win=np.full(N,np.nan); ex=np.full(N,np.nan); iti=np.full(N,1.2)
     win[2:22]=[1]*14+[0]*6; win[24:44]=[1]*12+[0]*8; ex[2:22]=1; ex[24:44]=1
-    plan=dict(counts=n,starts=starts,win=win,expect=ex,iti=iti,outcomeSeed=1,timingSeed=2,baseline=.6,feedback=2,simulated=0)
+    if full:
+        n=[10,40,10,80]; starts=[1,11,51,61]; N=140
+        win=np.full(N,np.nan); ex=np.full(N,np.nan); iti=np.full(N,1.2)
+        win[10:50]=([1]*14+[0]*6)*2; win[60:]=([1]*12+[0]*8)*4
+        ex[np.isfinite(win)]=1
+    plan=dict(subject=1,acquisitionVersion='3.3',counts=n,starts=starts,win=win,expect=ex,iti=iti,outcomeSeed=1,timingSeed=2,baseline=.6,feedback=2,simulated=0)
     savemat(root/'plan.mat',{'plan':plan})
-    savemat(root/'debug_config.mat',{'cfg':dict(profile='timing',sizeMode='quick',fontName='SimSun',edfName='D1234567.edf')})
-    savemat(root/'display.mat',{'frameInterval':1/60})
+    savemat(root/'debug_config.mat',{'cfg':dict(profile='formal' if full else 'timing',sizeMode='full' if full else 'quick',fontName='SimSun',edfName='S01.edf' if full else 'D1234567.edf')})
+    savemat(root/'display.mat',{'frameInterval':1/60,'screenX':1000,'screenY':1000})
     (root/'D1234567.edf').write_bytes(b'synthetic only')
     data={'estimation':{**{f'point{k}':50 for k in range(1,5)},**{f'range{k}':[40,60] for k in range(1,5)}}}
     asc=[]; names=['nores1','haveres1','nores2','haveres2']
@@ -36,10 +41,13 @@ def synthetic(root):
             asc += [f'START {t-100} LEFT SAMPLES EVENTS','SAMPLES GAZE LEFT RATE 1000.00']
             asc.extend(f'MSG {ts} {m}' for ts,m in sorted(msg,key=lambda q:q[0]))
             if tid==1: asc += [f'SBLINK L {it+100}',f'EBLINK L {it+100} {it+199} 100']
-            asc.extend(f'{ts} 500 500 '+('0' if tid==1 and it+100<=ts<=it+199 else '250') for ts in range(t-100,end+101))
+            asc.extend(f'{ts} 500 500 '+('0' if tid==1 and it+100<=ts<=it+199 else '250') for ts in range(t-100,end+100))
             asc.append(f'END {end+100} SAMPLES EVENTS')
         data[key]=np.array(beh); data['log'+str(b)]=np.array(logs,dtype=object)
         if not b%2: data['totalScore'+str(b//2)]=total
+    from audit_debug_v3 import readmat
+    data['plan']=plan
+    data['mouseTrials']=np.array([readmat(root/f'mouse_T{i:03d}.mat')['mouse'] for i in range(1,N+1)],dtype=object)
     savemat(root/'behavior.mat',data)
     (root/'D1234567.asc').write_text('\n'.join(asc))
 def main():
@@ -57,5 +65,33 @@ def main():
         assert audit(root)=='FAIL'
         mouse.write_bytes(backup)
         asc.unlink(); assert audit(root).startswith('INCOMPLETE')
+    with TemporaryDirectory() as folder:
+        from audit_debug_v3 import readmat
+        import xml.etree.ElementTree as ET
+        root=Path(folder)/'v3_local'/'S01'; root.mkdir(parents=True)
+        eye=Path(folder)/'eyedata'; eye.mkdir()
+        synthetic(root,True)
+        (root/'D1234567.edf').rename(eye/'S01.edf')
+        asc=eye/'S01.asc'
+        orig=(root/'D1234567.asc').read_text()
+        asc.write_text('199.04 1 2 3 4\n'+orig.replace('\nSTART','\n199.04 1 2 3 4\nSTART'))
+        assert audit(root)=='PASS',(root/'audit.md').read_text()
+        ET.parse(root/'mouse_preview.svg')
+        mouse=root/'mouse_T140.mat'; raw=mouse.read_bytes()
+        for case in ('right','drag','reverse','mismatch'):
+            v=readmat(mouse); x=v['mouse']['samples']
+            if case=='right': x[-1,3]=0
+            if case=='drag': x[-2,3:]=1
+            if case=='reverse': x[20,0]=.1
+            if case=='mismatch': x[20,1]+=1
+            savemat(mouse,{'mouse':v['mouse']})
+            assert audit(root)=='FAIL'
+            assert ('mouseTrials mismatch' if case=='mismatch' else 'RT/order' if case=='reverse' else 'expected new left click') in (root/'audit.md').read_text()
+            mouse.write_bytes(raw)
+        asc.write_text(orig.replace('9900 500 500 250','9900 500',1))
+        assert audit(root)=='FAIL' and 'layout' in (root/'audit.md').read_text()
+        asc.write_text(orig.replace('9901 500 500 250','9899 500 500 250',1))
+        assert audit(root)=='FAIL' and 'out of order' in (root/'audit.md').read_text()
+    print('Full formal synthetic audit and fault injection passed')
     print('Synthetic audit: PASS (complete session, injected choice mismatch, missing successful trial, missing ASC)')
 if __name__=='__main__': main()

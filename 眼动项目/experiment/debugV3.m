@@ -1,5 +1,5 @@
 function out = debugV3(action,varargin)
-% Inactive by default; all output belongs to a separate test session.
+% Formal and debug sessions share logging, only debug enables screenshots.
 persistent cfg seen
 if isempty(cfg), cfg=struct('active',false); end
 out=[];
@@ -8,6 +8,9 @@ switch action
         out=cfg.active;
     case 'get'
         out=cfg;
+    case 'formal'
+        cfg=varargin{1};
+        addlog(cfg,'V3.3 FORMAL_START');
     case 'init'
         assert(~cfg.active,'Another debug session is still active');
         parent=fullfile(fileparts(mfilename('fullpath')),'v3_debug_local');
@@ -44,13 +47,13 @@ switch action
         plan.debugSize=cfg.sizeMode; plan.sourceTrial=idx;
         out=plan;
     case 'command'
-        if ~cfg.active, return; end
+        if ~isfield(cfg,'session'), return; end
         cmd=varargin{1};
         status=Eyelink('Command',cmd);
         addlog(cfg,sprintf('EyeLink command status=%d: %s',status,cmd));
         if status~=0, warning('EyeLink command rejected: %s (%d)',cmd,status); end
     case 'meta'
-        if cfg.active, addlog(cfg,varargin{1}); end
+        if isfield(cfg,'session'), addlog(cfg,varargin{1}); end
     case 'capture'
         if ~cfg.active || ~strcmp(cfg.profile,'screens'), return; end
         window=varargin{1}; name=varargin{2};
@@ -67,7 +70,7 @@ switch action
             warning('Debug screenshot failed: %s',ME.message);
         end
     case 'finish'
-        if cfg.active, addlog(cfg,'SESSION_CLOSED'); end
+        if isfield(cfg,'session'), addlog(cfg,'SESSION_CLOSED'); end
         cfg=struct('active',false); seen={};
 end
 end
