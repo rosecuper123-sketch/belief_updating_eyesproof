@@ -122,6 +122,9 @@ while i <= nRound
     crossCoords = [xcenter-armLen, xcenter+armLen, xcenter, xcenter;
                     ycenter, ycenter, ycenter-armLen, ycenter+armLen];
     Screen('DrawLines', window, crossCoords, 4, [0 0 0]);
+    Screen('TextSize', window, 35);
+    DrawFormattedText(window, double('请注视十字中心'), 'center', ycenter + 90, [0 0 0]);
+    Screen('TextSize', window, textSize);
     [VBLTimestamp, ~, ~, ~, ~] = Screen('Flip', window);
     Eyelink('Message', 'SYNCTIME_FIX');
     Eyelink('Message', sprintf('RES_TRIAL_%d_FIX_ONSET', tid));
@@ -246,23 +249,14 @@ while i <= nRound
     deadline=VBLTimestamp+plan.expect(tid)-frame/2;
     debugV3('capture',window,sprintf('B%d_expect',block_index));
     
-    if score == 1
-        line1 = [double('你选择'), double(myActionString)];
-        line2 = [double('开奖结果为中奖')];
-        line3 = [double('恭喜,你本轮'), double(scoreDescription), double(num2str(abs(score))), double('枚代币!')];
-    elseif (score == 0) && (opponentChoice == 1)
-        line1 = [double('你选择'), double(myActionString)];
-        line2 = [double('开奖结果为中奖')];
-        line3 = [double('你'), double(scoreDescription), double(num2str(abs(score))), double('枚代币')];
-    elseif (score == 0) && (opponentChoice == 0)
-        line1 = [double('你选择'), double(myActionString)];
-        line2 = [double('开奖结果为未中奖')];
-        line3 = [double('你'), double(scoreDescription), double(num2str(abs(score))), double('枚代币')];
-    elseif score == -1
-        line1 = [double('你选择'), double(myActionString)];
-        line2 = [double('开奖结果为未中奖')];
-        line3 = [double('很遗憾,你'), double(scoreDescription), double(num2str(abs(score))), double('枚代币')];
+    % All four feedback variants use the same neutral wording and layout.
+    line1 = [double('你选择'), double(myActionString)];
+    if opponentChoice == 1
+        line2 = double('开奖结果为中奖');
+    else
+        line2 = double('开奖结果为未中奖');
     end
+    line3 = [double('你'), double(scoreDescription), double(num2str(abs(score))), double('枚代币')];
 
     Screen('DrawTexture', window, PicTexture, [], trial_pos);
     Screen('TextSize', window, textSize);
