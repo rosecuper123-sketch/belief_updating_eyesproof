@@ -363,7 +363,8 @@ try
     DrawFormattedText(window, double('请将下巴舒适地靠在托架上，额头贴紧前托'), 'center', Rect(4) * 0.45, textColor);
     DrawFormattedText(window, double('在实验开始后，请尽量保持头部和身体不动，避免大幅度晃动'), 'center', Rect(4) * 0.55, textColor);
     DrawFormattedText(window, double('你可以像日常使用电脑时一样自然地转动眼球并眨眼'), 'center', Rect(4) * 0.65, textColor);
-    DrawFormattedText(window, double('按空格键进入游戏'), 'center', Rect(4) * 0.80, textColor);
+    DrawFormattedText(window, double('两轮游戏之间设有休息时间，眼睛疲劳时可在休息时放松'), 'center', Rect(4) * 0.73, textColor);
+    DrawFormattedText(window, double('按空格键进入游戏'), 'center', Rect(4) * 0.85, textColor);
     Screen('Flip', window);
     debugV3('capture',window,'round1_rules_1');
     WaitSecs(0.3);
@@ -527,7 +528,7 @@ try
     end
     
     showTimedBreakAndContinue(window, Rect, textColor, textSize, 90, ...
-        {'本轮投注游戏结束，请休息90秒', '你可以喝水、眨眼或活动眼球', '请尽量保持头部仍在托架附近，避免大幅度移动'}, ...
+        {'本轮投注游戏结束，请休息90秒', '你可以喝水、眨眼或活动眼球', '休息期间请尽量不要查看手机'}, ...
         {'休息时间结束', '请重新将下巴和额头放稳', '准备好后按空格键进入下一步'});
     
     
@@ -697,7 +698,8 @@ try
     DrawFormattedText(window, double('将下巴舒适地靠在托架上，额头贴紧前托'), 'center', Rect(4) * 0.45, textColor);
     DrawFormattedText(window, double('在实验开始后，请尽量保持头部和身体不动，避免大幅度晃动'), 'center', Rect(4) * 0.55, textColor);
     DrawFormattedText(window, double('你可以像日常使用电脑时一样自然地转动眼球与眨眼'), 'center', Rect(4) * 0.65, textColor);
-    DrawFormattedText(window, double('按空格键进入游戏'), 'center', Rect(4) * 0.80, textColor);
+    DrawFormattedText(window, double('游戏过程中设有休息时间，眼睛疲劳时可在休息时放松'), 'center', Rect(4) * 0.73, textColor);
+    DrawFormattedText(window, double('按空格键进入游戏'), 'center', Rect(4) * 0.85, textColor);
     Screen('Flip', window);
     debugV3('capture',window,'round2_rules_1');
     WaitSecs(0.3);
