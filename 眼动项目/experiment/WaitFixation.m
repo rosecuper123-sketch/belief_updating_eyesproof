@@ -23,7 +23,7 @@ function [success, recalibrated] = WaitFixation(window, xcenter, ycenter, fixeye
     % ==================== R2014a EyeLink API 兼容层 ====================
     % 确保 el 结构体包含所需的常量，PTB 3.0.13 可能未定义这些字段
     if ~isfield(el, 'BINOCULAR')
-        BINOCULAR_VAL = 3;    % EyeLink SDK: 3 = binocular
+        BINOCULAR_VAL = 2;    % EyeLink SDK: 2 = binocular
         LEFT_EYE_VAL   = 0;   % EyeLink SDK: 0 = left eye
         RIGHT_EYE_VAL  = 1;   % EyeLink SDK: 1 = right eye
     else
@@ -38,26 +38,31 @@ function [success, recalibrated] = WaitFixation(window, xcenter, ycenter, fixeye
     end
     % ====================================================================
 
-    eye_used = Eyelink('EyeAvailable');
-    if eye_used == BINOCULAR_VAL, eye_used = LEFT_EYE_VAL; end
+    eye_used = eyeV34('call','EyeAvailable');
+    tEye=GetSecs;
+    while eye_used<0 && strcmp(eyeV34('mode'),'eye') && GetSecs-tEye<1
+        WaitSecs(.01); eye_used=eyeV34('call','EyeAvailable');
+    end
+    if eye_used == BINOCULAR_VAL || eye_used==2, eye_used = LEFT_EYE_VAL; end
     if eye_used == LEFT_EYE_VAL
-        Eyelink('Message','EYE_USED LEFT');
+        eyeV34('call','Message','EYE_USED LEFT');
     elseif eye_used == RIGHT_EYE_VAL
-        Eyelink('Message','EYE_USED RIGHT');
+        eyeV34('call','Message','EYE_USED RIGHT');
     else
-        Eyelink('Message','EYE_UNAVAILABLE');
+        eyeV34('fault','No available recorded eye');
+        eyeV34('call','Message','EYE_UNAVAILABLE');
         return;
     end
     
     % ===== Host PC: 注视边界框 =====
-    Eyelink('Command', 'clear_screen 0');
+    eyeV34('call','Command', 'clear_screen 0');
     fixBoxHalf = fixeyelength / 2;
-    Eyelink('Command', 'draw_box %d %d %d %d 15', ...
+    eyeV34('call','Command', 'draw_box %d %d %d %d 15', ...
         round(xcenter - fixBoxHalf), round(ycenter - fixBoxHalf), ...
         round(xcenter + fixBoxHalf), round(ycenter + fixBoxHalf));
     % ==============================
     
-    Eyelink('Message', 'FIXATION_CHECK_START');
+    eyeV34('call','Message', 'FIXATION_CHECK_START');
     
     first = NaN; last = -Inf;
     timeout_start = GetSecs;
@@ -65,21 +70,24 @@ function [success, recalibrated] = WaitFixation(window, xcenter, ycenter, fixeye
     
     while 1
         if GetSecs - timeout_start > max_wait
-            Eyelink('Message', 'FIXATION_CHECK_TIMEOUT');
+            eyeV34('call','Message', 'FIXATION_CHECK_TIMEOUT');
             success = false;
             Screen('TextSize', window, oldTextSize);
             return;
         end
         
-        status = Eyelink('CheckRecording');
+        if ~strcmp(eyeV34('mode'),'eye'), break; end
+        status = eyeV34('call','CheckRecording');
         if status ~= 0
-            Eyelink('Message', 'FIXATION_CHECK_RECORDING_ERROR');
+            eyeV34('call','Message', 'FIXATION_CHECK_RECORDING_ERROR');
             break;
         end
         
         in_roi=false;
-        if Eyelink('NewFloatSampleAvailable') > 0
-            evt = Eyelink('NewestFloatSample');
+        if eyeV34('call','NewFloatSampleAvailable') > 0
+            evt = eyeV34('call','NewestFloatSample');
+            if ~strcmp(eyeV34('mode'),'eye'), break; end
+            if ~isstruct(evt), first=NaN; WaitSecs(.001); continue; end
             if eye_used ~= -1
                 try
                     % 新版 API (PTB 3.0.14+)
@@ -94,9 +102,14 @@ function [success, recalibrated] = WaitFixation(window, xcenter, ycenter, fixeye
                         pa = evt.PupilArea(eye_used+1);
                     catch
                         % 极早期 API
-                        x = evt.gazeX(eye_used+1);
-                        y = evt.gazeY(eye_used+1);
-                        pa = evt.pupilArea(eye_used+1);
+                        try
+                            x = evt.gazeX(eye_used+1);
+                            y = evt.gazeY(eye_used+1);
+                            pa = evt.pupilArea(eye_used+1);
+                        catch ME
+                            eyeV34('fault',['Unsupported sample layout: ' ME.message]);
+                            break;
+                        end
                     end
                 end
                 stamp=double(evt.time);
@@ -124,7 +137,7 @@ function [success, recalibrated] = WaitFixation(window, xcenter, ycenter, fixeye
             if isnan(first), first=last; end
             if last-first >= 1000*fixation_duration
                 success=true;
-                Eyelink('Message','FIXATION_CHECK_SUCCESS');
+                eyeV34('call','Message','FIXATION_CHECK_SUCCESS');
                 Screen('TextSize', window, oldTextSize);
                 return;
             end

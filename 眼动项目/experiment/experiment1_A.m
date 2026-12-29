@@ -90,8 +90,10 @@ try
     end
     plan.root = root;
     plan.simulated=logical(dummymode);
-    plan.acquisitionVersion='3.3';
+    plan.acquisitionVersion='3.4';
     save(fullfile(root,'plan.mat'),'plan');
+    eyeV34('init',root);
+    atomicV34(fullfile(root,'participant.mat'),struct('subjectInput',{data}));
     round1=plan.counts(2);
     round2=plan.counts(4);
     imageFiles = {'1.3.png', '2.3.png', '3.3.png', '4.3.png', '5.3.png','6.3.png'};
@@ -120,6 +122,13 @@ try
     end
     
     % ======== EyeLink 初始化（解决校准闪退） ========
+    el=struct(); % remains harmless in behavior-only mode
+    edfFile = sprintf('S%02d.edf', str2double(data{1}));
+    if dbg.active, edfFile=dbg.edfName; end
+    if length(edfFile) > 12
+        error('EDF文件名过长(不含后缀超8个字符): %s', edfFile);
+    end
+    try
     el = EyelinkInitDefaults(window);
     el.backgroundcolour = [128 128 128];
     el.foregroundcolour = [0 0 0];
@@ -129,27 +138,25 @@ try
     el.calibrationtargetwidth = 1;
     EyelinkUpdateDefaults(el);
     
-    edfFile = sprintf('S%02d.edf', str2double(data{1}));
-    if dbg.active, edfFile=dbg.edfName; end
-    if length(edfFile) > 12
-        error('EDF文件名过长(不含后缀超8个字符): %s', edfFile);
-    end
-    if EyelinkInit(dummymode, 1) ~= 1
-        sca;
-        error('Eyelink Init failed');
-    end
-    debugV3('command', 'sample_rate = 1000');
+        if EyelinkInit(dummymode, 1) ~= 1, error('EyeV34:Init','EyeLink initialization failed'); end
+        debugV3('command', 'sample_rate = 1000');
     debugV3('command', 'file_event_filter = LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT');
     debugV3('command', 'file_sample_data  = LEFT,RIGHT,GAZE,HREF,AREA,GAZERES,STATUS,INPUT,PUPIL');
     debugV3('command', 'link_event_filter = LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT');
     debugV3('command', 'link_sample_data  = LEFT,RIGHT,GAZE,GAZERES,AREA,STATUS,INPUT,PUPIL');
     debugV3('command', 'recording_parse_type = GAZE');
     debugV3('command', 'heuristic_filter = 1');
-    openStatus = Eyelink('Openfile', edfFile);
-    if openStatus ~= 0
-        sca;
-        error('无法在EyeLink主机上创建EDF文件: %s (错误码=%d)', edfFile, openStatus);
+        coordsStatus=Eyelink('Command','screen_pixel_coords = 0 0 %d %d',round(Rect(3)-1),round(Rect(4)-1));
+        if coordsStatus~=0, error('EyeV34:Coords','Screen coordinate setup failed'); end
+        openStatus = Eyelink('Openfile', edfFile);
+        if openStatus ~= 0, error('EyeV34:Open','EyeLink EDF open failed (%d)',openStatus); end
+        eyeV34('opened',true);
+        eyeV34('call','Message',sprintf('DISPLAY_COORDS 0 0 %d %d',round(Rect(3)-1),round(Rect(4)-1)));
+    catch EYE_INIT
+        eyeV34('fault',['Initialization: ' EYE_INIT.message]);
+        eyeRecoveryV34(window,el,'EyeLink initialization failed (no EDF reopened)');
     end
+    if plan.simulated, eyeV34('behavior'); end
     % ================================
     
     HideCursor;
@@ -197,8 +204,7 @@ try
                 sca;
                 error('Experiment:UserAbort','ESC');
             elseif keyCode(P_key)
-                EyelinkDoTrackerSetup(el);
-                KbWait;
+                safeSetupV34(window,el);
                 Screen('FillRect', window, [128 128 128]);
                 Screen('Flip', window);
             end
@@ -245,16 +251,19 @@ try
                 rangeStart = point2;
                 rangeEnd = min((2 * point1 - point2), 100);
                 estimation.range1 = [rangeStart, rangeEnd];
+                atomicV34(fullfile(root,'estimation_partial.mat'),struct('estimation',estimation));
                 DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
             elseif point1 < point2
                 rangeStart = max((2 * point1 - point2), 0);
                 rangeEnd = point2;
                 estimation.range1 = [rangeStart, rangeEnd];
+                atomicV34(fullfile(root,'estimation_partial.mat'),struct('estimation',estimation));
                 DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
             else
                 rangeStart = point1;
                 rangeEnd = point1;
                 estimation.range1 = [rangeStart, rangeEnd];
+                atomicV34(fullfile(root,'estimation_partial.mat'),struct('estimation',estimation));
                 DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
             end
         end
@@ -270,6 +279,7 @@ try
                 selectedPoint1 = [x, y];
                 waitForMouseRelease(window);
                 estimation.point1 = calcPercent(x, xStart, xEnd);
+                atomicV34(fullfile(root,'estimation_partial.mat'),struct('estimation',estimation));
             else
                 click2 = true;
                 selectedPoint2 = [x, y];
@@ -327,8 +337,7 @@ try
                 sca;
                 error('Experiment:UserAbort','ESC');
             elseif keyCode(P_key)
-                EyelinkDoTrackerSetup(el);
-                KbWait;
+                safeSetupV34(window,el);
                 Screen('FillRect', window, [128 128 128]);
                 Screen('Flip', window);
             end
@@ -356,8 +365,7 @@ try
             elseif keyCode(KbName('ESCAPE'))
                 error('Experiment:UserAbort', '实验被用户按 ESC 终止');
             elseif keyCode(P_key)
-                EyelinkDoTrackerSetup(el);
-                KbWait;
+                safeSetupV34(window,el);
                 Screen('FillRect', window, [128 128 128]);
                 Screen('Flip', window);
             end
@@ -382,8 +390,7 @@ try
             elseif keyCode(KbName('ESCAPE'))
                 error('Experiment:UserAbort', '实验被用户按 ESC 终止');
             elseif keyCode(P_key)
-                EyelinkDoTrackerSetup(el);
-                KbWait;
+                safeSetupV34(window,el);
                 Screen('FillRect', window, [128 128 128]);
                 Screen('Flip', window);
             end
@@ -397,15 +404,16 @@ try
     % 先清屏，避免残留旧画面干扰校准
     Screen('FillRect', window, [128 128 128]);
     Screen('Flip', window);
-    EyelinkDoTrackerSetup(el);
-    KbWait;  % 等待实验员按键确认校准/验证完成
+    safeSetupV34(window,el);
     Screen('FillRect', window, [128 128 128]);
     Screen('Flip', window);  % Display PC Reclaim (P0)
     % ==========================================================
 
     [nores1, log1] = noresponse(window, Rect, prob1, selectedButton1, imgRGBA_0, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold, plan.starts(1), 1, 'NORES', plan.counts(1), plan);
+    recoverV34(root);
  
     [haveres1, totalScore1, log2] = response(window, Rect, prob1, round1, prob1, selectedButton1, imgRGBA_0, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold, plan.starts(2), 2, 'RES', plan);
+    recoverV34(root);
    
     
     %% 后测
@@ -444,16 +452,19 @@ try
                 rangeStart = point2;
                 rangeEnd = min((2 * point1 - point2), 100);
                 estimation.range2 = [rangeStart, rangeEnd];
+                atomicV34(fullfile(root,'estimation_partial.mat'),struct('estimation',estimation));
                 DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
             elseif point1 < point2
                 rangeStart = max((2 * point1 - point2), 0);
                 rangeEnd = point2;
                 estimation.range2 = [rangeStart, rangeEnd];
+                atomicV34(fullfile(root,'estimation_partial.mat'),struct('estimation',estimation));
                 DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
             else
                 rangeStart = point1;
                 rangeEnd = point1;
                 estimation.range2 = [rangeStart, rangeEnd];
+                atomicV34(fullfile(root,'estimation_partial.mat'),struct('estimation',estimation));
                 DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
             end
         end
@@ -469,6 +480,7 @@ try
                 selectedPoint1 = [x, y];
                 waitForMouseRelease(window);
                 estimation.point2 = calcPercent(x, xStart, xEnd);
+                atomicV34(fullfile(root,'estimation_partial.mat'),struct('estimation',estimation));
             else
                 click2 = true;
                 selectedPoint2 = [x, y];
@@ -529,8 +541,7 @@ try
             if keyCode(KbName('Space'))
                 break;
             elseif keyCode(P_key)
-                EyelinkDoTrackerSetup(el);
-                KbWait;
+                safeSetupV34(window,el);
                 Screen('FillRect', window, [128 128 128]);
                 Screen('Flip', window);
             end
@@ -576,16 +587,19 @@ try
                 rangeStart = point2;
                 rangeEnd = min((2 * point1 - point2), 100);
                 estimation.range3 = [rangeStart, rangeEnd];
+                atomicV34(fullfile(root,'estimation_partial.mat'),struct('estimation',estimation));
                 DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
             elseif point1 < point2
                 rangeStart = max((2 * point1 - point2), 0);
                 rangeEnd = point2;
                 estimation.range3 = [rangeStart, rangeEnd];
+                atomicV34(fullfile(root,'estimation_partial.mat'),struct('estimation',estimation));
                 DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
             else
                 rangeStart = point1;
                 rangeEnd = point1;
                 estimation.range3 = [rangeStart, rangeEnd];
+                atomicV34(fullfile(root,'estimation_partial.mat'),struct('estimation',estimation));
                 DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
             end
         end
@@ -601,6 +615,7 @@ try
                 selectedPoint1 = [x, y];
                 waitForMouseRelease(window);
                 estimation.point3 = calcPercent(x, xStart, xEnd);
+                atomicV34(fullfile(root,'estimation_partial.mat'),struct('estimation',estimation));
             else
                 click2 = true;
                 selectedPoint2 = [x, y];
@@ -660,8 +675,7 @@ try
                 sca;
                 error('Experiment:UserAbort','ESC');
             elseif keyCode(P_key)
-                EyelinkDoTrackerSetup(el);
-                KbWait;
+                safeSetupV34(window,el);
                 Screen('FillRect', window, [128 128 128]);
                 Screen('Flip', window);
             end
@@ -690,8 +704,7 @@ try
             elseif keyCode(KbName('ESCAPE'))
                 error('Experiment:UserAbort', '实验被用户按 ESC 终止');
             elseif keyCode(P_key)
-                EyelinkDoTrackerSetup(el);
-                KbWait;
+                safeSetupV34(window,el);
                 Screen('FillRect', window, [128 128 128]);
                 Screen('Flip', window);
             end
@@ -716,8 +729,7 @@ try
             elseif keyCode(KbName('ESCAPE'))
                 error('Experiment:UserAbort', '实验被用户按 ESC 终止');
             elseif keyCode(P_key)
-                EyelinkDoTrackerSetup(el);
-                KbWait;
+                safeSetupV34(window,el);
                 Screen('FillRect', window, [128 128 128]);
                 Screen('Flip', window);
             end
@@ -729,15 +741,16 @@ try
     % 先清屏
     Screen('FillRect', window, [128 128 128]);
     Screen('Flip', window);
-    EyelinkDoTrackerSetup(el);
-    KbWait;  % 等待实验员按键确认校准/验证完成
+    safeSetupV34(window,el);
     Screen('FillRect', window, [128 128 128]);
     Screen('Flip', window);  % Display PC Reclaim (P0)
     % ==========================================================
 
     [nores2, log3] = noresponse(window, Rect, prob2, selectedButton2, imgRGBA_0, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold, plan.starts(3), 3, 'NORES', plan.counts(3), plan);
+    recoverV34(root);
 
     [haveres2, totalScore2, log4] = response(window, Rect, prob3, round2, prob2, selectedButton2, imgRGBA_0, el, P_key, xcenter, ycenter, fixeyelength, fixation_duration_threshold, plan.starts(4), 4, 'RES', plan);
+    recoverV34(root);
 
     
     %% 后测（第二轮）
@@ -776,16 +789,19 @@ try
                 rangeStart = point2;
                 rangeEnd = min((2 * point1 - point2), 100);
                 estimation.range4 = [rangeStart, rangeEnd];
+                atomicV34(fullfile(root,'estimation_partial.mat'),struct('estimation',estimation));
                 DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
             elseif point1 < point2
                 rangeStart = max((2 * point1 - point2), 0);
                 rangeEnd = point2;
                 estimation.range4 = [rangeStart, rangeEnd];
+                atomicV34(fullfile(root,'estimation_partial.mat'),struct('estimation',estimation));
                 DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
             else
                 rangeStart = point1;
                 rangeEnd = point1;
                 estimation.range4 = [rangeStart, rangeEnd];
+                atomicV34(fullfile(root,'estimation_partial.mat'),struct('estimation',estimation));
                 DrawFormattedText(window, ['[', num2str(rangeStart), '%, ', num2str(rangeEnd), '%]'], 'center', yPosition + 300, [0 0 0]);
             end
         end
@@ -801,6 +817,7 @@ try
                 selectedPoint1 = [x, y];
                 waitForMouseRelease(window);
                 estimation.point4 = calcPercent(x, xStart, xEnd);
+                atomicV34(fullfile(root,'estimation_partial.mat'),struct('estimation',estimation));
             else
                 click2 = true;
                 selectedPoint2 = [x, y];
@@ -864,74 +881,48 @@ try
         assert(loaded.mouse.trial==mt,'Mouse trial mismatch');
         mouseTrials{mt}=loaded.mouse;
     end
-    save(fullfile(root,'behavior.mat'),'mouseTrials','estimation','nores1','haveres1','totalScore1','nores2','haveres2','totalScore2','plan','log1','log2','log3','log4','-v7');
-    % ======== EyeLink 关闭与数据回传 ========
-    Eyelink('CloseFile');
-    WaitSecs(2);
-    
-    localFilePath = fullfile(eyeDataDir, edfFile);
-    maxRetries = 3;
-    transferSuccess = false;
-    for retry = 1:maxRetries
-        status = Eyelink('ReceiveFile', edfFile, localFilePath, 0);
-        if status > 0
-            transferSuccess = true;
-            fprintf('EDF文件传输成功 (%d bytes): %s\n', status, localFilePath);
-            break;
-        else
-            fprintf('EDF文件传输第%d次失败 (status=%d)，2秒后重试...\n', retry, status);
-            WaitSecs(2);
-        end
-    end
-    
-    if ~transferSuccess
-        warning('EDF文件经%d次尝试仍未成功传输，请手动从EyeLink主机拷贝!', maxRetries);
-    end
-    
-    WaitSecs(0.5);
-    Eyelink('ShutDown');
-    % ====================================================
-    
-    sca;
-    Priority(0);
-    subjectNumber=data{1};
-    gender=data{2};
-    age=data{3};
-    handedness=data{4};
+    payload=struct('estimation',estimation,'nores1',nores1,'haveres1',haveres1, ...
+        'totalScore1',totalScore1,'nores2',nores2,'haveres2',haveres2,'totalScore2',totalScore2, ...
+        'plan',plan,'log1',log1,'log2',log2,'log3',log3,'log4',log4);
+    payload.mouseTrials=mouseTrials;
+    atomicV34(fullfile(root,'behavior.mat'),payload);
+    recoverV34(root);
+    subjectNumber=data{1}; gender=data{2}; age=data{3}; handedness=data{4};
     datafile=['EXp_sub' subjectNumber '_' gender '_' age '_' handedness];
-    debugV3('meta',sprintf('transferSuccess=%d',transferSuccess));
     if ~dbg.active
         assert(copyfile(fullfile(root,'behavior.mat'),fullfile(behavDataDir,[datafile '.mat'])),'Behavior backup failed');
         debugV3('meta','BEHAVIOR_SAVED');
-        debugV3('finish');
     end
-    %save(fullfile(behavDataDir, [datafile '.mat']),"haveres2");
+    % Behavior is committed before any EDF finalization.
+    transferSuccess=finishEyeV34(eyeDataDir,edfFile);
+    sca; Priority(0);
+    debugV3('meta',sprintf('transferSuccess=%d',transferSuccess));
+    if ~dbg.active, debugV3('finish'); end
 catch ME
-    if ~exist('dbg','var'), dbg=debugV3('get'); end
+    % FIRST salvage behavior, then independently attempt eye file transfer.
     try
-        if Eyelink('IsConnected')
-            fprintf('正在抢救EDF数据...\n');
-            if dbg.active, eyeDataDir=dbg.session; elseif ~exist('eyeDataDir', 'var'), eyeDataDir = fullfile(pwd, 'eyedata'); end
-            if ~exist(eyeDataDir, 'dir'), mkdir(eyeDataDir); end
-            Eyelink('StopRecording');
-            Eyelink('CloseFile');
-            WaitSecs(2);
-            localFilePath = fullfile(eyeDataDir, edfFile);
-            for retry = 1:3
-                status = Eyelink('ReceiveFile', edfFile, localFilePath, 0);
-                if status > 0
-                    fprintf('EDF文件抢救传输成功 (%d bytes): %s\n', status, localFilePath);
-                    break;
-                end
-                WaitSecs(2);
-            end
+        if exist('root','var') && exist(fullfile(root,'plan.mat'),'file')
+            recoverV34(root);
+        end
+    catch SAVE_ERR
+        fprintf(2,'Partial summary failed: %s\n',SAVE_ERR.message);
+    end
+    try
+        if exist('root','var') && exist('edfFile','var')
+            if ~exist('dbg','var'), dbg=debugV3('get'); end
+            if dbg.active, eyeDataDir=dbg.session; else, eyeDataDir=fullfile(pwd,'eyedata'); end
+            finishEyeV34(eyeDataDir,edfFile);
+        end
+    catch EDF_ERR
+        fprintf(2,'Host EDF must be copied manually: %s\n',EDF_ERR.message);
+    end
+    try sca; catch, end
+    try Priority(0); catch, end
+    try
+        if exist('root','var') && exist(root,'dir')
+            debugV3('meta',['RUN_FAILED: ' ME.message]); debugV3('finish');
         end
     catch
-    end
-    Eyelink('ShutDown');
-    sca;
-    if ~dbg.active && exist('sessionDir','var')
-        debugV3('meta',['RUN_FAILED: ' ME.message]); debugV3('finish');
     end
     rethrow(ME);
 end

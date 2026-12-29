@@ -44,8 +44,7 @@ while true
             sca;
             error('Experiment:UserAbort','ESC');
         elseif keyCode(P_key)  % 实验员按P键重新校准
-            EyelinkDoTrackerSetup(el);
-            KbWait;
+            safeSetupV34(window,el);
             % ===== Display PC Reclaim (P0) =====
             Screen('FillRect', window, [128 128 128]);
             Screen('Flip', window);
@@ -58,37 +57,65 @@ end
 attempt=0;
 i = 1;
 while i <= nRound
+    if strcmp(eyeV34('mode'),'pending'), eyeRecoveryV34(window,el,'Before next trial'); end
+    operator=eyeHotkeyV34();
+    if operator==12, error('Experiment:UserAbort','Safe stop'); end
+    if ismember(operator,[9 10 11])
+        waitReleaseV34;
+        if operator==11, recoverV34(plan.root);
+        else, eyeRecoveryV34(window,el,'Operator requested recovery',operator); end
+    end
     tid = global_trial_start + i - 1;
     
     recordPath=true; % V3.3: every successful choice, including formal runs
     if recordPath, samples=zeros(2048,5); end
     attempt=attempt+1;
     HideCursor;
-    assert(Eyelink('StartRecording')==0,'EyeLink recording failed');
+    eyeV34('trial',tid,attempt);
+    if strcmp(eyeV34('mode'),'eye')
+        status=eyeV34('call','StartRecording');
+        if status~=0
+            eyeV34('call','StopRecording');
+            eyeRecoveryV34(window,el,'StartRecording failed');
+            attempt=attempt-1; % no TRIALID was sent; retry this attempt ID
+            continue; % no stimulus or feedback has been exposed
+        end
+    end
     WaitSecs(0.1);
-    Eyelink('Message', sprintf('TRIALID %d', tid));
-    Eyelink('Message', sprintf('BLOCK_INDEX %d', block_index));
-    Eyelink('Message', sprintf('BLOCK_PHASE %s', upper(block_phase)));
-    Eyelink('Message', sprintf('TRIAL_IN_BLOCK %d', i));
-    Eyelink('Message','VERSION 3');
-    Eyelink('Message',sprintf('ATTEMPT_ID %d',attempt));
-    Eyelink('Command', 'clear_screen 0');
+    eyeV34('call','Message', sprintf('TRIALID %d', tid));
+    eyeV34('call','Message', sprintf('BLOCK_INDEX %d', block_index));
+    eyeV34('call','Message', sprintf('BLOCK_PHASE %s', upper(block_phase)));
+    eyeV34('call','Message', sprintf('TRIAL_IN_BLOCK %d', i));
+    eyeV34('call','Message','VERSION 3');
+    eyeV34('call','Message',sprintf('ATTEMPT_ID %d',attempt));
+    eyeV34('call','Command', 'clear_screen 0');
     fixBoxHalf = fixeyelength / 2;
-    Eyelink('Command', 'draw_box %d %d %d %d 15', ...
+    eyeV34('call','Command', 'draw_box %d %d %d %d 15', ...
         round(xcenter - fixBoxHalf), round(ycenter - fixBoxHalf), ...
         round(xcenter + fixBoxHalf), round(ycenter + fixBoxHalf));
     
-    if plan.simulated
+    if plan.simulated || strcmp(eyeV34('mode'),'behavior')
+        if ~plan.simulated
+            Screen('FillRect',window,[128 128 128]);
+            Screen('DrawLines',window,[xcenter-35 xcenter+35 xcenter xcenter; ycenter ycenter ycenter-35 ycenter+35],4,[0 0 0]);
+            Screen('TextSize',window,35);
+            DrawFormattedText(window,double('请注视十字中心'),'center',ycenter+90,[0 0 0]);
+            Screen('Flip',window);
+        end
         WaitSecs(plan.hold); fixSuccess=true; recalibrated=false;
     else
         [fixSuccess, recalibrated] = WaitFixation(window, xcenter, ycenter, fixeyelength, fixation_duration_threshold, el, P_key);
     end
     if recalibrated || ~fixSuccess
-        Eyelink('Message','RETRY');
-        Eyelink('Message','TRIAL_RESULT 1');
-        Eyelink('StopRecording');
-        EyelinkDoTrackerSetup(el);
-        KbWait;
+        eyeV34('call','Message','RETRY');
+        eyeV34('call','Message','TRIAL_RESULT 1');
+        eyeV34('call','StopRecording');
+        safeSetupV34(window,el);
+        continue;
+    end
+    if strcmp(eyeV34('mode'),'pending')
+        eyeV34('call','StopRecording');
+        eyeRecoveryV34(window,el,'Eye fault before stimulus');
         continue;
     end
     Screen('TextSize',window,textSize);
@@ -101,10 +128,10 @@ while i <= nRound
     DrawFormattedText(window, double('请注视十字中心'), 'center', ycenter + 90, [0 0 0]);
     Screen('TextSize', window, textSize);
     [VBLTimestamp, ~, ~, ~, ~] = Screen('Flip', window);
-    Eyelink('Message', 'SYNCTIME_FIX');
-    Eyelink('Message', sprintf('NORES_TRIAL_%d_FIX_ONSET', tid));
+    eyeV34('call','Message', 'SYNCTIME_FIX');
+    eyeV34('call','Message', sprintf('NORES_TRIAL_%d_FIX_ONSET', tid));
     trialLog(i).baseline = VBLTimestamp;
-    Eyelink('Message','BASELINE_ONSET');
+    eyeV34('call','Message','BASELINE_ONSET');
     frame=Screen('GetFlipInterval',window);
     deadline=VBLTimestamp+plan.baseline-frame/2;
     debugV3('capture',window,sprintf('B%d_baseline',block_index));
@@ -138,8 +165,8 @@ while i <= nRound
     [VBLTimestamp,~,~,missed]=Screen('Flip',window,deadline);
     trialLog(i).stimulus=VBLTimestamp;
     trialLog(i).stimMiss=missed;
-    Eyelink('Message', 'SYNCTIME');
-    Eyelink('Message', 'STIMULUS_ONSET');
+    eyeV34('call','Message', 'SYNCTIME');
+    eyeV34('call','Message', 'STIMULUS_ONSET');
     debugV3('capture',window,sprintf('B%d_choice',block_index));
     
     ShowCursor('Arrow',window);
@@ -152,10 +179,11 @@ while i <= nRound
     ready=~any(held);
     restart=false;
     clicked = false;
+    queuedControl=0;
 
-    Eyelink('Command', 'draw_box %d %d %d %d 15', ...
+    eyeV34('call','Command', 'draw_box %d %d %d %d 15', ...
         round(betBtnX1), round(betBtnY1), round(betBtnX2), round(betBtnY2));
-    Eyelink('Command', 'draw_box %d %d %d %d 15', ...
+    eyeV34('call','Command', 'draw_box %d %d %d %d 15', ...
         round(noBetBtnX1), round(noBetBtnY1), round(noBetBtnX2), round(noBetBtnY2));
 
     while ~clicked
@@ -174,25 +202,26 @@ while i <= nRound
                 nores(i, 1) = 1;
                 nores(i, 2) = pollTime - startTime;
                 clicked = true;
-                Eyelink('Message', 'RESPONSE_MADE');
+                eyeV34('call','Message', 'RESPONSE_MADE');
             elseif x >= noBetBtnX1 && x <= noBetBtnX2 && y >= noBetBtnY1 && y <= noBetBtnY2
                 HideCursor;
                 nores(i, 1) = 0;
                 nores(i, 2) = pollTime - startTime;
                 clicked = true;
-                Eyelink('Message', 'RESPONSE_MADE');
+                eyeV34('call','Message', 'RESPONSE_MADE');
             end
         end
         [~, ~, keyCode] = KbCheck;
-        if keyCode(KbName('ESCAPE'))
-            Eyelink('Message','TRIAL_RESULT 2');
+        command=eyeHotkeyV34(keyCode);
+        if ismember(command,[9 10 11 12]), queuedControl=command; end
+        if (keyCode(KbName('ESCAPE')) || command==12) && ~clicked
+            eyeV34('call','Message','TRIAL_RESULT 2');
             error('Experiment:UserAbort','ESC');
         elseif keyCode(P_key) && ~clicked
-            Eyelink('Message','RETRY');
-            Eyelink('Message','TRIAL_RESULT 1');
-            Eyelink('StopRecording');
-            EyelinkDoTrackerSetup(el);
-            KbWait;
+            eyeV34('call','Message','RETRY');
+            eyeV34('call','Message','TRIAL_RESULT 1');
+            eyeV34('call','StopRecording');
+            safeSetupV34(window,el);
             restart=true;
             break;
         end
@@ -203,7 +232,7 @@ while i <= nRound
     trialLog(i).id=tid;
     trialLog(i).attempt=attempt;
     trialLog(i).response=startTime+nores(i,2);
-    Eyelink('Message',sprintf('DBG_CHOICE %d %d',tid,nores(i,1)));
+    eyeV34('call','Message',sprintf('DBG_CHOICE %d %d',tid,nores(i,1)));
     if nores(i, 1) == 1
         DrawFormattedText(window, double('你选择了投币'), 'center', Rect(4) * 0.4, textColor);
     else
@@ -215,9 +244,14 @@ while i <= nRound
     Screen('DrawTexture', window, PicTexture, [], trial_pos);
     
     [VBLTimestamp, ~, ~, ~, ~] = Screen('Flip', window);
-    Eyelink('Message', sprintf('NORES_TRIAL_%d_RESP_%d', tid, nores(i, 1)));
+    eyeV34('call','Message', sprintf('NORES_TRIAL_%d_RESP_%d', tid, nores(i, 1)));
     trialLog(i).confirm=VBLTimestamp;
     deadline=VBLTimestamp+1-frame/2;
+    mouse=struct('trial',tid,'block',block_index,'attempt',attempt, ...
+        'stimulus',startTime,'response',trialLog(i).response, ...
+        'rects',[betBtnX1 betBtnY1 betBtnX2 betBtnY2; noBetBtnX1 noBetBtnY1 noBetBtnX2 noBetBtnY2], ...
+        'samples',samples(1:pathN,:));
+    journalV34(plan,tid,block_index,i,nores(i,:),trialLog(i),mouse,'choice', NaN);
     debugV3('capture',window,sprintf('B%d_confirm_bet%d',block_index,nores(i,1)));
     
     armLen = 35;
@@ -227,30 +261,30 @@ while i <= nRound
     [VBLTimestamp,~,~,missed]=Screen('Flip',window,deadline);
     trialLog(i).iti=VBLTimestamp;
     trialLog(i).itiMiss=missed;
-    Eyelink('Message', sprintf('NORES_TRIAL_%d_ITI_ONSET', tid));
+    eyeV34('call','Message', sprintf('NORES_TRIAL_%d_ITI_ONSET', tid));
     debugV3('capture',window,sprintf('B%d_iti',block_index));
     WaitSecs('UntilTime',VBLTimestamp+plan.iti(tid));
     trialLog(i).itiEnd=GetSecs;
-    Eyelink('Message','ITI_OFFSET');
-    Eyelink('Message','TRIAL_RESULT 0');
+    eyeV34('call','Message','ITI_OFFSET');
+    eyeV34('call','Message','TRIAL_RESULT 0');
+    if strcmp(eyeV34('mode'),'eye'), eyeV34('call','CheckRecording'); end
     WaitSecs(.1);
-    Eyelink('StopRecording');
-    if recordPath
-        mouse=struct('trial',tid,'block',block_index,'attempt',attempt, ...
-            'stimulus',startTime,'response',trialLog(i).response, ...
-            'rects',[betBtnX1 betBtnY1 betBtnX2 betBtnY2; noBetBtnX1 noBetBtnY1 noBetBtnX2 noBetBtnY2], ...
-            'samples',samples(1:pathN,:));
-        dest=fullfile(plan.root,sprintf('mouse_T%03d.mat',tid));
-        assert(~exist(dest,'file'),'Mouse file already exists');
-        tmp=[tempname(plan.root) '.mat'];
-        save(tmp,'mouse','-v7');
-        assert(movefile(tmp,dest),'Mouse file write failed');
-    end
+    % Journal completed behavior before potentially blocking StopRecording.
+    journalV34(plan,tid,block_index,i,nores(i,:),trialLog(i),mouse,'iti_done',NaN);
+    eyeV34('call','StopRecording');
+    trialLog(i).eye_status=eyeV34('status');
+    journalV34(plan,tid,block_index,i,nores(i,:),trialLog(i),mouse,'complete',NaN);
+    dest=fullfile(plan.root,sprintf('mouse_T%03d.mat',tid));
+    assert(~exist(dest,'file'),'Mouse file already exists');
+    atomicV34(dest,struct('mouse',mouse));
     debugV3('meta',sprintf('complete T%d B%d attempt%d',tid,block_index,attempt));
     attempt=0;
-    save(fullfile(plan.root,sprintf('S%02d_B%d.mat',plan.subject,block_index)),'trialLog','nores','i');
+    atomicV34(fullfile(plan.root,sprintf('S%02d_B%d.mat',plan.subject,block_index)),struct('trialLog',trialLog,'nores',nores,'i',i));
 
     i = i + 1;
+    if queuedControl==12, error('Experiment:UserAbort','Safe stop after completed trial'); end
+    if queuedControl==11, recoverV34(plan.root); end
+    if ismember(queuedControl,[9 10]), eyeRecoveryV34(window,el,'Operator requested recovery',queuedControl); end
 end
 
 Screen('Close', PicTexture);

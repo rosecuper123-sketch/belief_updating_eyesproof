@@ -128,6 +128,12 @@ def analyze(folder, mat=None, pad=50, limit=500, rule='device', pilot=False, mon
     else:
         data=loadmat(mat,simplify_cells=True)
         plan=data['plan']
+        if str(plan.get('acquisitionVersion',''))=='3.4':
+            # A full behavior session is not necessarily a full eye session.
+            for key in ('log1','log2','log3','log4'):
+                for rec in np.asarray(data[key],dtype=object).reshape(-1):
+                    if not isinstance(rec,dict) or rec.get('eye_status')!='eye_ok':
+                        raise ValueError('V3.4 degraded eye trial: review audit and use an explicit partial-eye analysis; no automatic inclusion')
         if plan.get('simulated', False):
             raise ValueError('Dummy acquisition excluded')
         if plan['version']!=3 or int(subject[1:])!=plan['subject']:

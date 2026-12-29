@@ -37,7 +37,7 @@ def parse_asc(path):
                 modes.update(eyes)
                 if 'RATE' in a and a.index('RATE')+1<len(a): rate=fnum(a[a.index('RATE')+1])
             elif a[0]=='START' and len(a)>1:
-                eyes=[]; recording={'start':fnum(a[1]),'end':None,'offset':len(ts)}; recs.append(recording); current=None
+                eyes=[]; recording={'start':fnum(a[1]),'end':None,'offset':len(ts),'messages':[]}; recs.append(recording); current=None
             elif a[0]=='END' and len(a)>1:
                 if recording is None: counts['orphan_end']+=1
                 else:
@@ -52,6 +52,7 @@ def parse_asc(path):
                 if re.fullmatch(r'TRIALID \d+',m):
                     current={'id':int(m.split()[1]),'messages':[],'recording':recording}
                     trials.append(current)
+                if recording is not None: recording['messages'].append((t,m))
                 if current is not None: current['messages'].append((t,m))
             elif a[0]=='EBLINK' and len(a)>=5:
                 blink.append((a[1],fnum(a[2]),fnum(a[3]))); counts['EBLINK']+=1
@@ -89,7 +90,7 @@ def audit(session, asc=None, converter=None):
     profile=cfg['profile']; edf=session/cfg['edfName']
     plan=readmat(session/'plan.mat')['plan']
     formal=profile=='formal'
-    modern=plan.get('acquisitionVersion')=='3.3' or formal
+    modern=plan.get('acquisitionVersion') in ('3.3','3.4') or formal
     if formal:
         check(cfg['sizeMode']=='full','Formal sessions require full plan')
         check(cfg['edfName']==f"S{int(plan['subject']):02d}.edf",'Subject/EDF mismatch')
@@ -144,6 +145,9 @@ def audit(session, asc=None, converter=None):
                 def ck(ok,msg):
                     if not ok: er.append(msg)
                 rr={'trial':tid,'block':b,'attempt':l.get('attempt'),'choice':r[0],'rt_s':r[1]}
+                if plan.get('acquisitionVersion')=='3.4':
+                    rr['eye_status']=l.get('eye_status','unverified')
+                    if rr['eye_status'] != 'eye_ok': fail(f'T{tid}: eye status {rr["eye_status"]}; behavioral records retained, not full eye certification')
                 ck(l.get('id')==tid,'MAT trial ID'); ck(r[0] in (0,1),'choice'); ck(np.isfinite(r[1]) and r[1]>0,'RT')
                 names=['baseline','stimulus','response']+(['expect','feedback'] if b%2==0 else ['confirm'])+['iti','itiEnd']
                 vals=[fnum(l.get(x)) for x in names]
@@ -187,7 +191,14 @@ def audit(session, asc=None, converter=None):
         check(rate==1000,'ASC sampling-rate header not 1000 Hz (or absent)')
         check(counts['unparsed_samples']==0,'ASC sample layout missing/unsupported')
         check(not any(counts[k] for k in ('bad_header','empty_recording','orphan_end')), 'Invalid ASC block/header')
-        check(len(tr)==len(recs) and len({id(x['recording']) for x in tr if x['recording'] is not None})==len(recs),'Expected one trial attempt per recording')
+        mapped=[id(x['recording']) for x in tr if x['recording'] is not None]
+        check(len(mapped)==len(tr) and len(set(mapped))==len(mapped),'Trial attempts must map one-to-one to distinct recording intervals')
+        for rec in recs:
+            if id(rec) not in mapped:
+                suspicious=any(re.search(r'(^TRIAL|^BLOCK_|^ATTEMPT|^STIMULUS|^RESPONSE|^OUTCOME|^DBG_|^VERSION |^BASELINE|_ONSET|^ITI_)',m) for _,m in rec['messages'])
+                if rec['end'] is None or suspicious: fail(f'Unmapped recording with trial evidence or unclosed: {rec["start"]}')
+                else: warn(f'Closed extra recording without trial markers at {rec["start"]}–{rec["end"]}; manually verify calibration/diagnostic origin')
+
         if counts['noncontiguous']: warn(f"Review {counts['noncontiguous']} recordings with timing gaps or boundary discrepancies")
         check(np.all(np.diff(t)>0),'ASC sample timestamps out of order')
         if len(t): notes.append(f'ASC samples={len(t)}, START/END recordings={len(recs)}, eyes={sorted(modes)}, header rate={rate}, events={dict(counts)}')
@@ -358,17 +369,24 @@ def audit(session, asc=None, converter=None):
             (session/'mouse_preview.svg').write_text(''.join(svg)+'</svg>',encoding='utf-8')
     for rr in rows: rr.pop('_log',None)
     savecsv(session/'trial_audit.csv',rows); savecsv(session/'segment_audit.csv',segments); savecsv(session/'attempt_audit.csv',attempts)
+    if (session/'eye_faults.tsv').exists():
+        for line in (session/'eye_faults.tsv').read_text(encoding='utf-8',errors='replace').splitlines():
+            if any(k in line for k in ('CALL_ERROR','CALL_EXCEPTION','\tFAULT\t','DRIFT_SKIPPED','DRIFT_NOT_COMPLETED','SETUP_TIMEOUT','behavior_only','EDF transfer unverified')):
+                warn('Eye runtime: '+line)
+    if plan.get('acquisitionVersion')=='3.4' and rows:
+        notes.append('Behavior rows: '+str(len(rows))+'/'+str(expected)+'; eye status counts: '+repr(dict(Counter(r.get('eye_status','unverified') for r in rows))))
     state='FAIL' if failures else ('INCOMPLETE (EDF NOT VERIFIED)' if not asc.exists() else 'REVIEW' if warnings else 'PASS')
     if screenmode and state=='PASS': state='VISUAL ONLY'
-    report=['# V3.3 acquisition audit','',f'**{state}**','',*['- '+x for x in notes], '', '## Failures', *(['- '+x for x in failures] or ['None']), '', '## Warnings', *(['- '+x for x in warnings] or ['None']), '', '## Interpretation','- Screen capture is front-buffer readback, not physical display photometry; cursor/Host PC calibration may not appear.','- Timing profile tolerance = max(25 ms, two display frames); this is a commissioning check, not proof of hardware photon onset.','- Raw pupil availability is positive finite pupil samples / theoretical timestamps; recorded blink overlap comes from device events. Unknown invalid samples are not automatically blinks; no interpolation is run here.','- Review segment_audit.csv and all screenshots; absence of flags does not establish physiological validity.']
+    report=['# V3 acquisition audit (V3.3/V3.4)','',f'**{state}**','',*['- '+x for x in notes], '', '## Failures', *(['- '+x for x in failures] or ['None']), '', '## Warnings', *(['- '+x for x in warnings] or ['None']), '', '## Interpretation','- Screen capture is front-buffer readback, not physical display photometry; cursor/Host PC calibration may not appear.','- Timing profile tolerance = max(25 ms, two display frames); this is a commissioning check, not proof of hardware photon onset.','- Raw pupil availability is positive finite pupil samples / theoretical timestamps; recorded blink overlap comes from device events. Unknown invalid samples are not automatically blinks; no interpolation is run here.','- Review segment_audit.csv and all screenshots; absence of flags does not establish physiological validity.']
     (session/'audit.md').write_text('\n'.join(report)+'\n',encoding='utf-8')
     with zipfile.ZipFile(session/'debug_feedback.zip','w',zipfile.ZIP_DEFLATED) as z:
-        for name in ('audit.md','mouse_preview.svg','trial_audit.csv','segment_audit.csv','attempt_audit.csv','diagnostic.log','matlab_console.txt','edf2asc.log','debug_config.mat','display.mat','plan.mat','behavior.mat'):
+        for name in ('audit.md','mouse_preview.svg','trial_audit.csv','segment_audit.csv','attempt_audit.csv','diagnostic.log','matlab_console.txt','edf2asc.log','debug_config.mat','display.mat','plan.mat','behavior.mat','behavior_partial.mat','eye_faults.tsv','checkpoint.mat'):
             p=session/name
             if p.exists(): z.write(p,name)
         for p in shot: z.write(p,'screenshots/'+p.name)
         for p in session.glob('mouse_T*.mat'): z.write(p,p.name)
         for p in session.glob('S*_B*.mat'): z.write(p,p.name)
+        for p in session.glob('trial_T*.mat'): z.write(p,p.name)
     print(state,session/'audit.md')
     return state
 

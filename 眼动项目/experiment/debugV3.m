@@ -10,7 +10,7 @@ switch action
         out=cfg;
     case 'formal'
         cfg=varargin{1};
-        addlog(cfg,'V3.3 FORMAL_START');
+        addlog(cfg,'V3.4 FORMAL_START');
     case 'init'
         assert(~cfg.active,'Another debug session is still active');
         parent=fullfile(fileparts(mfilename('fullpath')),'v3_debug_local');
