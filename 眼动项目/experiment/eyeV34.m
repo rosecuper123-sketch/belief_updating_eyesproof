@@ -5,7 +5,7 @@ persistent s
 out=[];
 if strcmp(action,'init')
     s=struct('root',varargin{1},'mode','eye','opened',false,'trial',0,'attempt',0, ...
-        'bad',false,'calibrated',false,'why','','backend',@Eyelink);
+        'bad',false,'startedInEye',false,'calibrated',false,'why','','backend',@Eyelink);
     if numel(varargin)>1, s.backend=varargin{2}; end
     return;
 end
@@ -21,13 +21,13 @@ switch action
         out=s.calibrated;
     case 'trial'
         s.trial=varargin{1}; s.attempt=varargin{2};
-        s.bad=~strcmp(s.mode,'eye'); s.why='';
+        s.startedInEye=strcmp(s.mode,'eye'); s.bad=~s.startedInEye; s.why='';
     case 'status'
-        if strcmp(s.mode,'behavior'), out='behavior_only';
+        if strcmp(s.mode,'behavior') && ~s.startedInEye, out='behavior_only';
         elseif s.bad || strcmp(s.mode,'pending'), out='eye_invalid';
         else, out='eye_ok'; end
     case 'fault'
-        s.bad=true; s.why=varargin{1}; s.mode='pending';
+        s.bad=true; s.why=varargin{1}; if ~strcmp(s.mode,'behavior'), s.mode='pending'; end
         logline(s,'FAULT',s.why);
     case 'note'
         logline(s,'NOTE',varargin{1});
@@ -36,14 +36,20 @@ switch action
         logline(s,'MODE','behavior_only (operator choice)');
     case 'restore'
         % Only caller may restore after confirming original file/link and idle state.
-        s.mode='eye'; logline(s,'MODE','eye restored; next trial requires gaze gate');
+        if strcmp(s.mode,'behavior') || ~s.opened || ~s.calibrated, return; end
+        s.mode='eye'; logline(s,'MODE','operator verified Host; next trial requires recording + gaze gate');
     case {'call','raw'}
         op=varargin{1}; args=varargin(2:end);
-        raw=strcmp(action,'raw');
-        if ~raw && ~strcmp(s.mode,'eye') && ~strcmpi(op,'StopRecording')
-            out=-1; return;
+        % Never touch a pending/abandoned tracker, even through 'raw'.
+        if ~strcmp(s.mode,'eye'), out=-1; return; end
+        % Keep per-frame sample polling free of disk I/O. Trace the gate as
+        % a whole, but record every other native call BEFORE entering it.
+        trace=~any(strcmpi(op,{'EyeAvailable','NewFloatSampleAvailable','NewestFloatSample','CheckRecording'}));
+        label=op;
+        if any(strcmpi(op,{'Message','Command'})) && ~isempty(args)
+            label=[op ' ' char(args{1})];
         end
-        if ~raw && strcmp(s.mode,'behavior'), out=-1; return; end
+        if trace, logline(s,'NATIVE_BEGIN',label); end
         optional=strcmpi(op,'Command') || (strcmpi(op,'Message') && ~isempty(args) && ...
             ~isempty(regexp(char(args{1}),'^(BREAK_|DISPLAY_COORDS|.*DRIFT_CORR_)','once')));
         % Query, command or sample; StopRecording/SetOfflineMode/Shutdown may not return output.
@@ -60,14 +66,16 @@ switch action
                 failed=~isnumeric(out)||~isscalar(out)||out<0;
                 if strcmpi(op,'IsConnected'), failed=failed||out==0; end
             end
+            if trace, logline(s,'NATIVE_END',label); end
             if failed
                 if isnumeric(out)&&isscalar(out), msg=sprintf('%s status=%g',op,out); else, msg=[op ' invalid status']; end
-                if ~optional && ~raw, s.bad=true; s.mode='pending'; s.why=msg; end
+                if ~optional, s.bad=true; s.mode='pending'; s.why=msg; end
                 logline(s,'CALL_ERROR',msg);
             end
         catch ME
             out=-1; msg=[op ': ' ME.message];
-            if ~optional && ~raw, s.bad=true; s.mode='pending'; s.why=msg; end
+            % Drift/break marker exceptions are nonfatal but quarantine link.
+            s.bad=true; s.mode='pending'; s.why=msg;
             logline(s,'CALL_EXCEPTION',msg);
         end
         % Optional message failure may be a link fault. Detect it at next trial start,

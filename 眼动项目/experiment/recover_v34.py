@@ -14,14 +14,15 @@ def inspect(root):
     rows=[]; issues=[]
     for tid in range(1,sum(counts)+1):
         done=root/f'trial_T{tid:03d}.mat'; pending=root/f'trial_T{tid:03d}_pending.mat'
-        file=done if done.exists() else pending if pending.exists() else None
+        candidates=[done]+[root/f'trial_T{tid:03d}_{stage}.mat' for stage in ('iti_done','feedback','choice')]+[pending]
+        file=next((p for p in candidates if p.exists()),None)
         if file is None: continue
         try:
             d=loadmat(file,simplify_cells=True)['rec']; b=int(d['block'])
             stage=str(d['stage']); row=np.asarray(d['row']).ravel()
             if int(d['trial'])!=tid or b not in (1,2,3,4) or not starts[b-1]<=tid<starts[b-1]+counts[b-1] or int(d['index'])!=tid-starts[b-1]+1:
                 raise ValueError('Trial identity or block mapping mismatch')
-            if (done==file)!=(stage=='complete') or stage not in ('choice','feedback','iti_done','complete'):
+            if (done==file)!=(stage=='complete') or stage not in ('choice','feedback','iti_done','complete') or (file not in (done,pending) and file.name!=f'trial_T{tid:03d}_{stage}.mat'):
                 raise ValueError('Stage/file mismatch')
             if len(row)!=(4 if b%2==0 else 2) or row[0] not in (0,1) or not np.isfinite(row[1]) or row[1]<=0:
                 raise ValueError('Invalid behavior')

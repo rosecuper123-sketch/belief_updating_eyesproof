@@ -90,7 +90,7 @@ def audit(session, asc=None, converter=None):
     profile=cfg['profile']; edf=session/cfg['edfName']
     plan=readmat(session/'plan.mat')['plan']
     formal=profile=='formal'
-    modern=plan.get('acquisitionVersion') in ('3.3','3.4') or formal
+    modern=plan.get('acquisitionVersion') in ('3.3','3.4','3.4.1') or formal
     if formal:
         check(cfg['sizeMode']=='full','Formal sessions require full plan')
         check(cfg['edfName']==f"S{int(plan['subject']):02d}.edf",'Subject/EDF mismatch')
@@ -145,7 +145,7 @@ def audit(session, asc=None, converter=None):
                 def ck(ok,msg):
                     if not ok: er.append(msg)
                 rr={'trial':tid,'block':b,'attempt':l.get('attempt'),'choice':r[0],'rt_s':r[1]}
-                if plan.get('acquisitionVersion')=='3.4':
+                if plan.get('acquisitionVersion') in ('3.4','3.4.1'):
                     rr['eye_status']=l.get('eye_status','unverified')
                     if rr['eye_status'] != 'eye_ok': fail(f'T{tid}: eye status {rr["eye_status"]}; behavioral records retained, not full eye certification')
                 ck(l.get('id')==tid,'MAT trial ID'); ck(r[0] in (0,1),'choice'); ck(np.isfinite(r[1]) and r[1]>0,'RT')
@@ -373,7 +373,7 @@ def audit(session, asc=None, converter=None):
         for line in (session/'eye_faults.tsv').read_text(encoding='utf-8',errors='replace').splitlines():
             if any(k in line for k in ('CALL_ERROR','CALL_EXCEPTION','\tFAULT\t','DRIFT_SKIPPED','DRIFT_NOT_COMPLETED','SETUP_TIMEOUT','behavior_only','EDF transfer unverified')):
                 warn('Eye runtime: '+line)
-    if plan.get('acquisitionVersion')=='3.4' and rows:
+    if plan.get('acquisitionVersion') in ('3.4','3.4.1') and rows:
         notes.append('Behavior rows: '+str(len(rows))+'/'+str(expected)+'; eye status counts: '+repr(dict(Counter(r.get('eye_status','unverified') for r in rows))))
     state='FAIL' if failures else ('INCOMPLETE (EDF NOT VERIFIED)' if not asc.exists() else 'REVIEW' if warnings else 'PASS')
     if screenmode and state=='PASS': state='VISUAL ONLY'

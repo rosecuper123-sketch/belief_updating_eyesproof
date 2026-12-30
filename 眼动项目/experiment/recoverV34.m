@@ -9,7 +9,13 @@ if exist(fullfile(root,'estimation_partial.mat'),'file')
 end
 for tid=1:sum(plan.counts)
     done=fullfile(root,sprintf('trial_T%03d.mat',tid));
-    pending=fullfile(root,sprintf('trial_T%03d_pending.mat',tid));
+    pending=fullfile(root,sprintf('trial_T%03d_pending.mat',tid)); % V3.4 legacy
+    % New immutable stages. Prefer latest stage when final commit is absent.
+    stages={'iti_done','feedback','choice'};
+    for st=1:numel(stages)
+        candidate=fullfile(root,sprintf('trial_T%03d_%s.mat',tid,stages{st}));
+        if exist(candidate,'file'), pending=candidate; break; end
+    end
     if exist(done,'file')
         x=load(done,'rec'); assert(x.rec.trial==tid && strcmp(x.rec.stage,'complete'));
         summary.completed{end+1}=x.rec; summary.completed_ids(end+1)=tid;

@@ -12,7 +12,7 @@ def main():
         root=Path(t)/'v3_local'/'S01'; root.mkdir(parents=True); eye=Path(t)/'eyedata'; eye.mkdir()
         synthetic(root,True); (root/'D1234567.edf').rename(eye/'S01.edf')
         asc=eye/'S01.asc'; orig=(root/'D1234567.asc').read_text(); asc.write_text(orig)
-        mat=readmat(root/'behavior.mat'); plan=mat['plan']; plan['acquisitionVersion']='3.4'
+        mat=readmat(root/'behavior.mat'); plan=mat['plan']; plan['acquisitionVersion']='3.4.1'
         savemat(root/'plan.mat',{'plan':plan})
         for b in range(1,5):
             for l in mat[f'log{b}']: l['eye_status']='eye_ok'
@@ -42,6 +42,14 @@ def main():
         p=root/'trial_T101_pending.mat'; r=readmat(p)['rec']; r['stage']='iti_done'; savemat(p,{'rec':r})
         rows,issues=inspect(root); assert not issues and sum(q['behavior_complete'] for q in rows)==101 and rows[-1]['eye_status']=='unverified'
         print('Crash during StopRecording: completed behavior recovered, eye closure unverified: PASS')
+        # Simulate crash during replacement: earlier stage remains intact.
+        r['stage']='choice'; savemat(root/'trial_T101_choice.mat',{'rec':r})
+        r['stage']='iti_done'; savemat(root/'trial_T101_iti_done.mat',{'rec':r})
+        p.unlink()
+        rows,issues=inspect(root)
+        assert not issues and rows[-1]['stage']=='iti_done' and rows[-1]['behavior_complete']
+        print('Immutable stage files: latest valid stage recovered without mutable pending file: PASS')
+        p=root/'trial_T101_iti_done.mat'
         r['row'][2]=1-r['row'][2]; savemat(p,{'rec':r}); rows,issues=inspect(root); assert issues and len(rows)==100
         print('Corrupt/replayed outcome rejected: PASS')
     print('V3.4 offline fault tests PASS (no MATLAB/real device execution).')

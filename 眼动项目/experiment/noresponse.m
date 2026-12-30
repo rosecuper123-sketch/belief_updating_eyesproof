@@ -202,20 +202,19 @@ while i <= nRound
                 nores(i, 1) = 1;
                 nores(i, 2) = pollTime - startTime;
                 clicked = true;
-                eyeV34('call','Message', 'RESPONSE_MADE');
             elseif x >= noBetBtnX1 && x <= noBetBtnX2 && y >= noBetBtnY1 && y <= noBetBtnY2
                 HideCursor;
                 nores(i, 1) = 0;
                 nores(i, 2) = pollTime - startTime;
                 clicked = true;
-                eyeV34('call','Message', 'RESPONSE_MADE');
             end
         end
         [~, ~, keyCode] = KbCheck;
         command=eyeHotkeyV34(keyCode);
-        if ismember(command,[9 10 11 12]), queuedControl=command; end
+        if command==10 && ~strcmp(eyeV34('mode'),'behavior')
+            eyeBehaviorV34(); % local only; no further MEX calls this run
+        elseif ismember(command,[9 11 12]), queuedControl=command; end
         if (keyCode(KbName('ESCAPE')) || command==12) && ~clicked
-            eyeV34('call','Message','TRIAL_RESULT 2');
             error('Experiment:UserAbort','ESC');
         elseif keyCode(P_key) && ~clicked
             eyeV34('call','Message','RETRY');
@@ -232,6 +231,14 @@ while i <= nRound
     trialLog(i).id=tid;
     trialLog(i).attempt=attempt;
     trialLog(i).response=startTime+nores(i,2);
+    mouse=struct('trial',tid,'block',block_index,'attempt',attempt, ...
+        'stimulus',startTime,'response',trialLog(i).response, ...
+        'rects',[betBtnX1 betBtnY1 betBtnX2 betBtnY2; noBetBtnX1 noBetBtnY1 noBetBtnX2 noBetBtnY2], ...
+        'samples',samples(1:pathN,:));
+    journalStart=GetSecs;
+    journalV34(plan,tid,block_index,i,nores(i,:),trialLog(i),mouse,'choice', NaN);
+    trialLog(i).journal_choice_s=GetSecs-journalStart;
+    eyeV34('call','Message','RESPONSE_MADE');
     eyeV34('call','Message',sprintf('DBG_CHOICE %d %d',tid,nores(i,1)));
     if nores(i, 1) == 1
         DrawFormattedText(window, double('你选择了投币'), 'center', Rect(4) * 0.4, textColor);
@@ -247,11 +254,6 @@ while i <= nRound
     eyeV34('call','Message', sprintf('NORES_TRIAL_%d_RESP_%d', tid, nores(i, 1)));
     trialLog(i).confirm=VBLTimestamp;
     deadline=VBLTimestamp+1-frame/2;
-    mouse=struct('trial',tid,'block',block_index,'attempt',attempt, ...
-        'stimulus',startTime,'response',trialLog(i).response, ...
-        'rects',[betBtnX1 betBtnY1 betBtnX2 betBtnY2; noBetBtnX1 noBetBtnY1 noBetBtnX2 noBetBtnY2], ...
-        'samples',samples(1:pathN,:));
-    journalV34(plan,tid,block_index,i,nores(i,:),trialLog(i),mouse,'choice', NaN);
     debugV3('capture',window,sprintf('B%d_confirm_bet%d',block_index,nores(i,1)));
     
     armLen = 35;
@@ -265,12 +267,13 @@ while i <= nRound
     debugV3('capture',window,sprintf('B%d_iti',block_index));
     WaitSecs('UntilTime',VBLTimestamp+plan.iti(tid));
     trialLog(i).itiEnd=GetSecs;
+    journalStart=GetSecs;
+    journalV34(plan,tid,block_index,i,nores(i,:),trialLog(i),mouse,'iti_done',NaN);
+    trialLog(i).journal_iti_done_s=GetSecs-journalStart;
     eyeV34('call','Message','ITI_OFFSET');
     eyeV34('call','Message','TRIAL_RESULT 0');
     if strcmp(eyeV34('mode'),'eye'), eyeV34('call','CheckRecording'); end
     WaitSecs(.1);
-    % Journal completed behavior before potentially blocking StopRecording.
-    journalV34(plan,tid,block_index,i,nores(i,:),trialLog(i),mouse,'iti_done',NaN);
     eyeV34('call','StopRecording');
     trialLog(i).eye_status=eyeV34('status');
     journalV34(plan,tid,block_index,i,nores(i,:),trialLog(i),mouse,'complete',NaN);

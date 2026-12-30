@@ -25,6 +25,7 @@ try
 
     % 眼动模式开关（0=真实EyeLink, 1=本地调试, 正式实验必须为0）
     dummymode = 0;
+    behaviorOnlyStart = false; % emergency: true bypasses ALL EyeLink initialization, preserves real task
     dbg = debugV3('get');
 
     if dummymode == 1
@@ -90,7 +91,7 @@ try
     end
     plan.root = root;
     plan.simulated=logical(dummymode);
-    plan.acquisitionVersion='3.4';
+    plan.acquisitionVersion='3.4.1';
     save(fullfile(root,'plan.mat'),'plan');
     eyeV34('init',root);
     atomicV34(fullfile(root,'participant.mat'),struct('subjectInput',{data}));
@@ -128,17 +129,27 @@ try
     if length(edfFile) > 12
         error('EDF文件名过长(不含后缀超8个字符): %s', edfFile);
     end
+    atomicV34(fullfile(root,'edf_identity.mat'),struct('edfFile',edfFile));
+    if behaviorOnlyStart || plan.simulated
+        eyeBehaviorV34();
+    else
     try
+    eyeV34('note','NATIVE_BEGIN EyelinkInitDefaults');
     el = EyelinkInitDefaults(window);
+    eyeV34('note','NATIVE_END EyelinkInitDefaults');
     el.backgroundcolour = [128 128 128];
     el.foregroundcolour = [0 0 0];
     el.msgfontcolour    = [0 0 0];
     el.targetbeep = 0;
     el.calibrationtargetsize = 2.5;
     el.calibrationtargetwidth = 1;
+    eyeV34('note','NATIVE_BEGIN EyelinkUpdateDefaults');
     EyelinkUpdateDefaults(el);
+    eyeV34('note','NATIVE_END EyelinkUpdateDefaults');
     
+        eyeV34('note','NATIVE_BEGIN EyelinkInit');
         if EyelinkInit(dummymode, 1) ~= 1, error('EyeV34:Init','EyeLink initialization failed'); end
+        eyeV34('note','NATIVE_END EyelinkInit');
         debugV3('command', 'sample_rate = 1000');
     debugV3('command', 'file_event_filter = LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT');
     debugV3('command', 'file_sample_data  = LEFT,RIGHT,GAZE,HREF,AREA,GAZERES,STATUS,INPUT,PUPIL');
@@ -146,9 +157,9 @@ try
     debugV3('command', 'link_sample_data  = LEFT,RIGHT,GAZE,GAZERES,AREA,STATUS,INPUT,PUPIL');
     debugV3('command', 'recording_parse_type = GAZE');
     debugV3('command', 'heuristic_filter = 1');
-        coordsStatus=Eyelink('Command','screen_pixel_coords = 0 0 %d %d',round(Rect(3)-1),round(Rect(4)-1));
+        coordsStatus=eyeV34('call','Command','screen_pixel_coords = 0 0 %d %d',round(Rect(3)-1),round(Rect(4)-1));
         if coordsStatus~=0, error('EyeV34:Coords','Screen coordinate setup failed'); end
-        openStatus = Eyelink('Openfile', edfFile);
+        openStatus = eyeV34('call','OpenFile', edfFile);
         if openStatus ~= 0, error('EyeV34:Open','EyeLink EDF open failed (%d)',openStatus); end
         eyeV34('opened',true);
         eyeV34('call','Message',sprintf('DISPLAY_COORDS 0 0 %d %d',round(Rect(3)-1),round(Rect(4)-1)));
@@ -156,7 +167,7 @@ try
         eyeV34('fault',['Initialization: ' EYE_INIT.message]);
         eyeRecoveryV34(window,el,'EyeLink initialization failed (no EDF reopened)');
     end
-    if plan.simulated, eyeV34('behavior'); end
+    end % behaviorOnlyStart/simulation bypass
     % ================================
     
     HideCursor;
@@ -894,27 +905,30 @@ try
         debugV3('meta','BEHAVIOR_SAVED');
     end
     % Behavior is committed before any EDF finalization.
+    % Close display first, so a native EDF transfer hang does not trap participant.
+    sca; Priority(0); ShowCursor;
     transferSuccess=finishEyeV34(eyeDataDir,edfFile);
-    sca; Priority(0);
+    if ~transferSuccess
+        fprintf(2,'EDF not automatically verified. Preserve Host EDF %s; see eye_faults.tsv.\n',edfFile);
+    end
     debugV3('meta',sprintf('transferSuccess=%d',transferSuccess));
     if ~dbg.active, debugV3('finish'); end
 catch ME
-    % FIRST salvage behavior, then independently attempt eye file transfer.
+    % FIRST salvage behavior. Never execute SDK calls in an exception handler:
+    % the error may have originated inside native code. Host EDF is retained.
     try
         if exist('root','var') && exist(fullfile(root,'plan.mat'),'file')
             recoverV34(root);
+            if exist('edfFile','var')
+                atomicV34(fullfile(root,'manual_edf_recovery.mat'),struct('edfFile',edfFile,'reason',ME.message));
+                eyeV34('note',['ABORT_EDF_MANUAL_EXPORT_REQUIRED ' edfFile]);
+            end
         end
     catch SAVE_ERR
         fprintf(2,'Partial summary failed: %s\n',SAVE_ERR.message);
     end
-    try
-        if exist('root','var') && exist('edfFile','var')
-            if ~exist('dbg','var'), dbg=debugV3('get'); end
-            if dbg.active, eyeDataDir=dbg.session; else, eyeDataDir=fullfile(pwd,'eyedata'); end
-            finishEyeV34(eyeDataDir,edfFile);
-        end
-    catch EDF_ERR
-        fprintf(2,'Host EDF must be copied manually: %s\n',EDF_ERR.message);
+    if exist('edfFile','var')
+        fprintf(2,'Preserve Host EDF %s; no native cleanup on abort.\n',edfFile);
     end
     try sca; catch, end
     try Priority(0); catch, end

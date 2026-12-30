@@ -1,5 +1,5 @@
 function aborted = runBlockDriftCorrection(window,Rect,textColor,textSize,el,P_key,stageLabel,messageTag)
-% Operator-controlled and bounded drift correction. No nested blocking setup.
+% Standard PTB drift correction, operator confirmation after return.
 aborted=false;
 if strcmp(eyeV34('mode'),'behavior'), return; end
 if strcmp(eyeV34('mode'),'pending'), eyeRecoveryV34(window,el,'Before midpoint drift'); end
@@ -21,7 +21,7 @@ while true
     if k==12 || keys(KbName('ESCAPE')), aborted=true; return; end
     if k==8 || k==9 || k==10 || keys(P_key)
         waitReleaseV34;
-        if k==8 && eyeV34('calibrated') && eyeRestoreV34(), eyeV34('note','DRIFT_SKIPPED before start'); return; end
+        if k==8 && eyeRestoreV34(), eyeV34('note','DRIFT_SKIPPED before start'); return; end
         if k==10, eyeBehaviorV34(); return; end
         if k==9 || keys(P_key), safeSetupV34(window,el); return; end
         eyeRecoveryV34(window,el,'Operator interrupted drift prompt'); return;
@@ -31,49 +31,32 @@ while true
 end
 waitReleaseV34;
 eyeV34('call','Message',sprintf('%s_DRIFT_CORR_START',messageTag));
-ok=false;
-x=round(Rect(3)/2); y=round(Rect(4)/2);
-% Flush stale results, then use SDK nonblocking start (dtype=0).
-eyeV34('raw','CalResult');
-if eyeV34('raw','DriftCorrStart',x,y,0)==0 && eyeV34('raw','WaitForModeReady',500)==0
-    Screen('FillRect',window,[128 128 128]); drawTargetV34(window,x,y,el); Screen('Flip',window);
-    fprintf('Drift: Host accept target or Display Space; Ctrl+F8 skip, Ctrl+F9 recalibrate, Ctrl+F10 behavior, Ctrl+F12 safe stop.\n');
-    t=GetSecs; spaceWasDown=false;
-    while GetSecs-t<30
-        k=eyeHotkeyV34(); [~,~,keys]=KbCheck;
-        if k==12, aborted=true; break; end
-        if ismember(k,[8 9 10]) || keys(KbName('ESCAPE')), break; end
-        pressed=keys(KbName('Space'));
-        if pressed && ~spaceWasDown, eyeV34('raw','AcceptTrigger'); end
-        spaceWasDown=pressed;
-        result=eyeV34('raw','CalResult');
-        if result==0
-            ok=eyeV34('raw','ApplyDriftCorr')==0 && eyeRestoreV34();
-            break;
-        elseif any(result==[-1 1 27])
-            break;
-        end
-        WaitSecs(.01);
-    end
-else
-    k=0;
+% No automatic retry, no nested setup, no raw mode-reset. Native function
+% may block; all completed trial data were saved before entering this prompt.
+if ~strcmp(eyeV34('mode'),'eye')
+    eyeRecoveryV34(window,el,'Eye fault before drift'); return;
 end
-Screen('FillRect',window,[128 128 128]); Screen('Flip',window);
-if aborted, return; end
-if ~ok
-    eyeV34('note','DRIFT_NOT_COMPLETED (timeout, cancellation or error)');
-    waitReleaseV34;
-    if k==8 && eyeV34('calibrated') && eyeRestoreV34()
-        eyeV34('note','DRIFT_SKIPPED operator; gate still required');
-    elseif k==10
-        eyeBehaviorV34();
-    elseif k==9 && eyeRestoreV34()
-        safeSetupV34(window,el);
+eyeV34('note','NATIVE_BEGIN EyelinkDoDriftCorrection');
+try
+    EyelinkDoDriftCorrection(el,round(Rect(3)/2),round(Rect(4)/2),1,0);
+    eyeV34('note','NATIVE_END EyelinkDoDriftCorrection');
+catch ME
+    eyeV34('fault',['Standard drift: ' ME.message]);
+    eyeRecoveryV34(window,el,'Drift call failed'); return;
+end
+k=confirmEyeV341(window,'Host drift correction accepted');
+if k==8
+    if eyeRestoreV34()
+        eyeV34('note','DRIFT_ACCEPTED operator');
+        eyeV34('call','Message',sprintf('%s_DRIFT_CORR_END',messageTag));
     else
-        eyeV34('fault','Drift correction not verified');
-        eyeRecoveryV34(window,el,'Drift failed or interrupted');
+        eyeRecoveryV34(window,el,'No confirmed calibration after drift');
     end
-else
-    eyeV34('call','Message',sprintf('%s_DRIFT_CORR_END',messageTag));
+elseif k==9
+    safeSetupV34(window,el);
+elseif k==10
+    eyeBehaviorV34();
+elseif k==12
+    aborted=true;
 end
 end

@@ -1,39 +1,42 @@
 function success=finishEyeV34(folder,edfFile)
-% Called only AFTER behavior is stored. Do not overwrite an EDF already received.
+% Normal completion ONLY, after behavior is stored. Never probe a faulted
+% or abandoned tracker. On failure stop issuing SDK calls; manual Host export.
 success=false;
-if ~eyeV34('opened'), return; end
+if ~eyeV34('opened') || ~strcmp(eyeV34('mode'),'eye')
+    eyeV34('note',['EDF_MANUAL_EXPORT_REQUIRED ' edfFile]); return;
+end
 if ~exist(folder,'dir'), mkdir(folder); end
 dest=fullfile(folder,edfFile);
 if exist(dest,'file')
-    eyeV34('note','EDF destination exists: left intact; verify file manually');
-    return;
+    eyeV34('note','EDF destination exists: left intact; verify manually'); return;
 end
-if eyeV34('raw','IsConnected')<=0
-    eyeV34('note','EDF on Host: connection unavailable, retrieve manually'); return;
-end
-eyeV34('raw','StopRecording');
-% Some PTB versions have no output for CloseFile, so trap separately.
+% All finalization is downstream of the behavior commit. No retries.
+if eyeV34('call','IsConnected')<=0, return; end
+if eyeV34('call','StopRecording')~=0, return; end
+eyeV34('note','NATIVE_BEGIN SetOfflineMode');
+if eyeV34('call','SetOfflineMode')~=0, return; end
+eyeV34('note','NATIVE_END SetOfflineMode');
+WaitSecs(.05);
+eyeV34('note','NATIVE_BEGIN CloseFile');
 try
-    Eyelink('Command','set_idle_mode'); WaitSecs(.05);
-    Eyelink('CloseFile'); WaitSecs(2);
+    Eyelink('CloseFile'); % same no-output interface as V3.3/V3.4
+    eyeV34('note','NATIVE_END CloseFile');
 catch ME
-    eyeV34('note',['EDF close failed: ' ME.message]); return;
+    eyeV34('fault',['EDF close failed: ' ME.message]); return;
 end
-% Transfer to a staging name; a failed partial transfer cannot replace the destination.
+WaitSecs(2);
 tmp=[tempname(folder) '.edf'];
-for retry=1:3
-    status=eyeV34('raw','ReceiveFile',edfFile,tmp,0);
-    if isnumeric(status)&&isscalar(status)&&status>0&&exist(tmp,'file')
-        d=dir(tmp);
-        if d.bytes==status
-            [ok,msg]=movefile(tmp,dest);
-            if ok, success=true; break; end
-            eyeV34('note',['EDF publish failed: ' msg]); break;
-        end
+status=eyeV34('call','ReceiveFile',edfFile,tmp,0);
+if isnumeric(status)&&isscalar(status)&&status>0&&exist(tmp,'file')
+    d=dir(tmp);
+    if d.bytes==status
+        [ok,msg]=movefile(tmp,dest);
+        if ok, success=true; else, eyeV34('note',['EDF publish failed: ' msg]); end
     end
-    % Preserve incomplete file for forensic inspection, use fresh staging name.
-    tmp=[tempname(folder) '.edf']; WaitSecs(2);
 end
-if ~success, eyeV34('note','EDF transfer unverified; copy Host EDF manually'); end
-eyeV34('raw','Shutdown');
+if ~success
+    eyeV34('note',['EDF_MANUAL_EXPORT_REQUIRED ' edfFile]); return;
+end
+eyeV34('note',['EDF_TRANSFER_VERIFIED_BYTES ' edfFile]);
+eyeV34('call','Shutdown');
 end

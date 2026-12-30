@@ -128,7 +128,7 @@ def analyze(folder, mat=None, pad=50, limit=500, rule='device', pilot=False, mon
     else:
         data=loadmat(mat,simplify_cells=True)
         plan=data['plan']
-        if str(plan.get('acquisitionVersion',''))=='3.4':
+        if str(plan.get('acquisitionVersion','')) in ('3.4','3.4.1'):
             # A full behavior session is not necessarily a full eye session.
             for key in ('log1','log2','log3','log4'):
                 for rec in np.asarray(data[key],dtype=object).reshape(-1):

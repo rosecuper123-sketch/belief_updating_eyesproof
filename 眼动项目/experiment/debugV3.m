@@ -49,7 +49,9 @@ switch action
     case 'command'
         if ~isfield(cfg,'session'), return; end
         cmd=varargin{1};
+        eyeV34('note',['NATIVE_BEGIN Command ' cmd]);
         status=Eyelink('Command',cmd);
+        eyeV34('note',['NATIVE_END Command ' cmd]);
         addlog(cfg,sprintf('EyeLink command status=%d: %s',status,cmd));
         if status~=0, warning('EyeLink command rejected: %s (%d)',cmd,status); end
     case 'meta'

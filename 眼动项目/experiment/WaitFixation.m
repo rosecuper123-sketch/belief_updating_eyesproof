@@ -38,6 +38,7 @@ function [success, recalibrated] = WaitFixation(window, xcenter, ycenter, fixeye
     end
     % ====================================================================
 
+    eyeV34('note','GATE_NATIVE_BEGIN EyeAvailable/sample polling');
     eye_used = eyeV34('call','EyeAvailable');
     tEye=GetSecs;
     while eye_used<0 && strcmp(eyeV34('mode'),'eye') && GetSecs-tEye<1
@@ -69,6 +70,13 @@ function [success, recalibrated] = WaitFixation(window, xcenter, ycenter, fixeye
     max_wait = 10;
     
     while 1
+        k=eyeHotkeyV34();
+        if k==12, error('Experiment:UserAbort','Safe stop from gaze gate'); end
+        if k==10
+            eyeBehaviorV34(); break; % caller retries unexposed trial without gaze check
+        elseif k==9
+            recalibrated=true; break;
+        end
         if GetSecs - timeout_start > max_wait
             eyeV34('call','Message', 'FIXATION_CHECK_TIMEOUT');
             success = false;
