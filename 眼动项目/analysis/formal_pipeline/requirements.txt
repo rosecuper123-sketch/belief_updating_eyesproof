@@ -1,0 +1,6 @@
+numpy>=1.24
+pandas>=2.0
+scipy>=1.10
+matplotlib>=3.7
+# Optional Bayesian model fitting: pip install cmdstanpy; install CmdStan separately.
+pyarrow>=12

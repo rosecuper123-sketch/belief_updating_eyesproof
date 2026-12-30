@@ -1,0 +1,3 @@
+subject,trial_id,modality,reason
+S101,75,pupil,Host documented threshold adjustment during trial
+S101,82,eye,confirmed camera image instability

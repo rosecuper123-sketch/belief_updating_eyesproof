@@ -1,0 +1,3 @@
+subject,session,asc,edf,decision,eye_decision,mouse_decision,notes
+S101,raw/v3_local/S101,raw/eyedata/S101.asc,,include,include,include,
+S102,raw/v3_local/S102,,raw/eyedata/S102.edf,include,review,include,eye quality review
